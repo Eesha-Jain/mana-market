@@ -307,6 +307,71 @@ export function PhotoScanTab() {
     resetSingle();
   };
 
+  const refreshCurrentPhotoLookup = () => {
+    if (scanning) return;
+
+    const captureTarget = ensureCaptureTarget();
+    if (!captureTarget) return;
+
+    if (bulkProcessingRef.current) {
+      const photo = activeBulkQueueRef.current[bulkIndexRef.current];
+      if (!photo) return;
+
+      const runId = ++bulkRunIdRef.current;
+      currentPhotoFileRef.current = photo.file;
+      setScanning(true);
+      void (async () => {
+        try {
+          const data = await buildPhotoReviewData(photo.file, photo.previewUrl, { captureTarget });
+          if (runId !== bulkRunIdRef.current) return;
+          setReviewData(data);
+        } catch (err) {
+          if (runId !== bulkRunIdRef.current) return;
+          const message = err instanceof Error ? err.message : 'Photo scan failed.';
+          setReviewData({
+            variant: 'photo',
+            searchQuery: '',
+            photoUrl: photo.previewUrl,
+            readableLines: [],
+            matchedProduct: null,
+            suggestedProduct: null,
+            ambiguousResults: null,
+            scanError: message,
+            initialQuantity: 1,
+            initialCondition: null,
+            initialPricingMode: 'market',
+            initialPercentBelow: 10,
+            initialManualPrice: 0,
+            source: 'photo',
+          });
+        } finally {
+          if (runId === bulkRunIdRef.current) {
+            setScanning(false);
+          }
+        }
+      })();
+      return;
+    }
+
+    const file = currentPhotoFileRef.current;
+    const url = previewUrl;
+    if (!file || !url) return;
+
+    const runId = ++singleRunIdRef.current;
+    setScanning(true);
+    void (async () => {
+      try {
+        const data = await buildPhotoReviewData(file, url, { captureTarget });
+        if (runId !== singleRunIdRef.current) return;
+        setReviewData(data);
+      } finally {
+        if (runId === singleRunIdRef.current) {
+          setScanning(false);
+        }
+      }
+    })();
+  };
+
   const handleCancelBatch = () => {
     if (bulkProcessingRef.current) {
       finishBulkQueue();
@@ -543,7 +608,10 @@ export function PhotoScanTab() {
         <ProductReviewFlow
           key={bulkProcessing ? `${bulkIndex}-${reviewData.photoUrl}` : reviewData.photoUrl}
           data={reviewData}
+          loading={scanning}
+          loadingMessage="Looking up product…"
           onConfirm={handleConfirmReview}
+          onRefreshLookup={refreshCurrentPhotoLookup}
           onClose={handleCloseReview}
           batchLabel={photoBatchLabel}
         />

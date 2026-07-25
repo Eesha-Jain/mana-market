@@ -424,6 +424,7 @@ export default function ManagePage() {
           item={selectedItem}
           onClose={() => setSelectedItem(null)}
           onSave={handleSaveItem}
+          onItemUpdated={setSelectedItem}
           onDelete={() => {
             removeItem(selectedItem.id);
             setSelectedItem(null);

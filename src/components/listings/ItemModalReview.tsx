@@ -22,6 +22,8 @@ export interface ItemModalReviewProps {
   matchedProduct: Product | null;
   allAmbiguousResults?: Product[] | null;
   onRequestDisambiguation?: () => void;
+  /** Re-run Amazon / UPC product lookup without closing the review. */
+  onRefreshLookup?: () => void;
   onConfirm: (payload: ProductReviewConfirmPayload, leaveAsDraft?: boolean) => void;
   onClose: () => void;
   /** When set (bulk), secondary Skip uses this instead of onClose. */
@@ -37,6 +39,7 @@ export function ItemModalReview({
   matchedProduct,
   allAmbiguousResults,
   onRequestDisambiguation,
+  onRefreshLookup,
   onConfirm,
   onClose,
   onSkip,
@@ -128,18 +131,21 @@ export function ItemModalReview({
       onQuantityChange={draft.setQuantity}
       onApplyConditionToRemaining={onApplyConditionToRemaining}
       matchInsight={
-        draft.activeProduct ? (
+        draft.activeProduct || onRefreshLookup || data.originalUpc?.trim() ? (
           <ProductMatchInsight
             product={draft.activeProduct}
             marketPrice={draft.market}
             marketSourceLabel={
               activeMarketOption ? optionDisplayLabel(activeMarketOption) : undefined
             }
+            upc={data.originalUpc}
+            emptyMessage={data.lookupError || data.scanError || undefined}
             onPickDifferent={
               allAmbiguousResults && onRequestDisambiguation
                 ? onRequestDisambiguation
                 : undefined
             }
+            onRefresh={onRefreshLookup}
           />
         ) : undefined
       }

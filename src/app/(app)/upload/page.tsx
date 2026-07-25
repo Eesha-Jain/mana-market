@@ -76,6 +76,7 @@ export default function Page() {
     currentDraft,
     entryIndex,
     startEntryReview,
+    refreshCurrentEntryLookup,
     handleConfirmEntry,
     handleSkipEntry,
     handleExitSaveRemaining,
@@ -331,6 +332,9 @@ export default function Page() {
                 : `Looking up ${currentDraft?.query ?? 'product'}…`
           }
           onConfirm={handleConfirmEntry}
+          onRefreshLookup={
+            entrySavingRemaining || entryBootstrapping ? undefined : refreshCurrentEntryLookup
+          }
           onClose={
             entrySavingRemaining || entryBootstrapping
               ? () => undefined

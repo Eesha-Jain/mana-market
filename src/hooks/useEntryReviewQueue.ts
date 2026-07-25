@@ -148,6 +148,11 @@ export function useEntryReviewQueue({
     }
   };
 
+  const refreshCurrentEntryLookup = () => {
+    if (!entryReviewActiveRef.current) return;
+    void processEntryDraftAt(entryIndexRef.current);
+  };
+
   const startEntryReview = (drafts: EntryReviewDraft[]) => {
     if (!drafts.length || entryReviewActiveRef.current || entryBootstrapping) return;
 
@@ -314,6 +319,7 @@ export function useEntryReviewQueue({
     currentDraft,
     entryIndex,
     startEntryReview,
+    refreshCurrentEntryLookup,
     handleConfirmEntry,
     handleSkipEntry,
     handleExitSaveRemaining,

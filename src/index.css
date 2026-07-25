@@ -1985,6 +1985,10 @@ select.market-price-source-select option {
   flex-wrap: wrap;
 }
 
+.item-edit-refresh-btn {
+  flex-shrink: 0;
+}
+
 .photo-review-batch-badge {
   font-size: 0.75rem;
   font-weight: 700;
@@ -2260,8 +2264,27 @@ select.market-price-source-select option {
   color: var(--text-muted);
 }
 
+.product-match-panel-actions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-shrink: 0;
+}
+
 .product-match-panel-change {
   flex-shrink: 0;
+}
+
+.product-match-panel-change:disabled {
+  opacity: 0.6;
+  cursor: wait;
+}
+
+.product-match-panel-empty {
+  margin: 0;
+  font-size: 0.82rem;
+  line-height: 1.4;
+  color: var(--text-muted);
 }
 
 .product-match-panel-title {
@@ -2319,6 +2342,10 @@ select.market-price-source-select option {
   display: flex;
   flex-wrap: wrap;
   gap: 4px;
+}
+
+.item-entered-identifiers {
+  margin-bottom: 4px;
 }
 
 .product-match-price-block {

@@ -32,6 +32,8 @@ export interface ItemModalShellProps {
 
   title: ReactNode;
   subtitle?: ReactNode;
+  /** Extra content beside the modal title (e.g. Refresh match). */
+  headerExtra?: ReactNode;
   batchProgress?: BatchProgress;
   batchLabel?: string;
   onClose: () => void;
@@ -112,6 +114,7 @@ export function ItemModalShell({
   layout = 'stacked',
   title,
   subtitle,
+  headerExtra,
   batchProgress,
   batchLabel = 'Entry',
   onClose,
@@ -347,10 +350,15 @@ export function ItemModalShell({
       subtitle={subtitle}
       titleExtra={
         batchProgress && batchProgress.total > 1 ? (
-          <span className="photo-review-batch-badge">
-            {batchProgress.current}/{batchProgress.total}
-          </span>
-        ) : undefined
+          <>
+            {headerExtra}
+            <span className="photo-review-batch-badge">
+              {batchProgress.current}/{batchProgress.total}
+            </span>
+          </>
+        ) : (
+          headerExtra
+        )
       }
       bodyClassName="item-detail-body photo-review-body"
       footerClassName="photo-review-footer"

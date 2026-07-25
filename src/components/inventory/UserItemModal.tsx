@@ -2,11 +2,14 @@
 
 import { useMemo, useState } from 'react';
 import type { ItemCondition, MarketPricePreference, UserItemWithCatalog } from '@/types';
+import { LOOKUP_STATUS } from '@/types';
 import type { ProductImageSelection } from '@/components/review/ProductImagePicker';
 import { ItemModalShell } from '@/components/listings/ItemModalShell';
 import { ProductMatchInsight } from '@/components/review/ProductMatchInsight';
 import { collectReviewImageCandidates } from '@/utils/review';
 import { useUserSettings } from '@/contexts/UserSettingsContext';
+import { useInventory } from '@/contexts/InventoryContext';
+import { useToast } from '@/contexts/ToastContext';
 import { resolveMarketPricePreference } from '@/utils/settings';
 import { calculateDraftPrice, resolveItemMarketPrice } from '@/utils/pricing';
 import {
@@ -15,12 +18,14 @@ import {
   optionDisplayLabel,
   resolveProductMarketSelection,
 } from '@/utils/marketPrice';
+import { resolveSearchParams, searchProduct } from '@/utils/search';
 import {
   catalogToProduct,
   getDetectedTitle,
   getItemListingDescription,
   getItemSelectedImageUrls,
   getItemTitle,
+  getItemUpc,
   patchItemListingDescription,
 } from '@/utils/items';
 
@@ -29,6 +34,8 @@ interface UserItemModalProps {
   onClose: () => void;
   onSave: (updates: Partial<UserItemWithCatalog>) => void;
   onSaveAsDraft?: (updates: Partial<UserItemWithCatalog>) => void;
+  /** Called after an in-modal Amazon/UPC refresh updates the item. */
+  onItemUpdated?: (item: UserItemWithCatalog) => void;
   saveAsDraftLabel?: string;
   onDelete?: () => void;
   readOnly?: boolean;
@@ -39,11 +46,14 @@ export function UserItemModal({
   onClose,
   onSave,
   onSaveAsDraft,
+  onItemUpdated,
   saveAsDraftLabel,
   onDelete,
   readOnly = false,
 }: UserItemModalProps) {
   const { settings } = useUserSettings();
+  const { applyReviewToItem } = useInventory();
+  const toast = useToast();
   const product = useMemo(() => catalogToProduct(item.catalog, item), [item]);
 
   const [title, setTitle] = useState(getItemTitle(item));
@@ -64,6 +74,8 @@ export function UserItemModal({
     userImageUrl: item.userImageUrl ?? undefined,
     preferredImageSource: item.preferredImageSource ?? 'catalog',
   }));
+  const [refreshing, setRefreshing] = useState(false);
+  const [lookupMessage, setLookupMessage] = useState<string | null>(null);
 
   const reviewData = useMemo(
     () => ({
@@ -119,6 +131,86 @@ export function UserItemModal({
   );
 
   const detectedTitle = getDetectedTitle(item);
+  const itemUpc = getItemUpc(item);
+
+  const handleRefreshLookup = async () => {
+    if (readOnly || refreshing) return;
+
+    setRefreshing(true);
+    setLookupMessage(null);
+
+    try {
+      const { query, upc, sku } = resolveSearchParams(item.query, {
+        originalUpc: item.originalUpc ?? undefined,
+        originalSku: item.originalSku ?? undefined,
+      });
+      const result = await searchProduct(query, upc, sku);
+
+      if (result.type === 'found') {
+        const next = await applyReviewToItem(item.id, {
+          product: result.product,
+          lookupStatus: LOOKUP_STATUS.Found,
+        });
+
+        const previousDetected = getDetectedTitle(item);
+        if (!title.trim() || title.trim() === previousDetected) {
+          setTitle(getItemTitle(next));
+        }
+
+        const previousDescription = getItemListingDescription(item);
+        if (!description.trim() || description.trim() === previousDescription) {
+          setDescription(getItemListingDescription(next));
+        }
+
+        setImageSelection(prev => {
+          if (prev.selectedUrls.length > 0) return prev;
+          return {
+            selectedUrls: getItemSelectedImageUrls(next),
+            userImageUrl: next.userImageUrl ?? undefined,
+            preferredImageSource: next.preferredImageSource ?? 'catalog',
+          };
+        });
+
+        setLookupMessage(null);
+        onItemUpdated?.(next);
+        toast.success('Online match updated from Amazon & UPC');
+        return;
+      }
+
+      if (result.type === 'ambiguous') {
+        const next = await applyReviewToItem(item.id, {
+          lookupStatus: LOOKUP_STATUS.Ambiguous,
+        });
+        const message =
+          'Multiple online matches found. Refine the title or UPC, then refresh again.';
+        setLookupMessage(message);
+        onItemUpdated?.(next);
+        toast.info(message);
+        return;
+      }
+
+      if (result.type === 'not_found') {
+        const next = await applyReviewToItem(item.id, {
+          lookupStatus: LOOKUP_STATUS.NotFound,
+        });
+        const message = 'No online match found. You can still edit details manually.';
+        setLookupMessage(message);
+        onItemUpdated?.(next);
+        toast.info(message);
+        return;
+      }
+
+      const reason = result.reason || 'Product lookup is unavailable.';
+      setLookupMessage(reason);
+      toast.error(reason);
+    } catch (err) {
+      const message = err instanceof Error ? err.message : 'Lookup failed.';
+      setLookupMessage(message);
+      toast.error(message);
+    } finally {
+      setRefreshing(false);
+    }
+  };
 
   const handleSave = () => {
     const selectedUrls = imageSelection.selectedUrls;
@@ -169,6 +261,18 @@ export function UserItemModal({
           ? 'This item is queued for export. Move it back to Reviewed to edit.'
           : 'Update listing details, pricing, and image before saving.'
       }
+      headerExtra={
+        !readOnly ? (
+          <button
+            type="button"
+            className="btn-secondary btn-sm item-edit-refresh-btn"
+            onClick={() => void handleRefreshLookup()}
+            disabled={refreshing}
+          >
+            {refreshing ? 'Looking up…' : 'Refresh match'}
+          </button>
+        ) : undefined
+      }
       onClose={onClose}
       readOnly={readOnly}
       imageMissingBanner={
@@ -198,13 +302,15 @@ export function UserItemModal({
       onConditionChange={setCondition}
       onQuantityChange={setQuantity}
       matchInsight={
-        product ? (
-          <ProductMatchInsight
-            product={product}
-            marketPrice={marketPrice}
-            marketSourceLabel={marketSourceLabel}
-          />
-        ) : undefined
+        <ProductMatchInsight
+          product={product}
+          marketPrice={marketPrice}
+          marketSourceLabel={marketSourceLabel}
+          upc={itemUpc}
+          emptyMessage={lookupMessage ?? undefined}
+          onRefresh={readOnly ? undefined : () => void handleRefreshLookup()}
+          refreshing={refreshing}
+        />
       }
       product={product}
       marketPricePreference={marketPricePreference}

@@ -27,6 +27,12 @@ export function getItemTitle(item: UserItemWithCatalog): string {
   return item.catalog?.title?.trim() || item.query;
 }
 
+/** Catalog UPC when present, otherwise the UPC the user entered / scanned. */
+export function getItemUpc(item: UserItemWithCatalog): string | null {
+  const upc = item.catalog?.upc?.trim() || item.originalUpc?.trim();
+  return upc || null;
+}
+
 export function hasCustomTitle(item: UserItemWithCatalog): boolean {
   return !!item.customTitle?.trim();
 }

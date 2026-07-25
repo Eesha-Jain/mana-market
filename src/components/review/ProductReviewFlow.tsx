@@ -20,6 +20,8 @@ interface ProductReviewFlowProps {
   loading?: boolean;
   loadingMessage?: string;
   onConfirm: (payload: ProductReviewConfirmPayload, leaveAsDraft?: boolean) => void;
+  /** Re-fetch Amazon / UPC match for the current review. */
+  onRefreshLookup?: () => void;
   /** X / overlay — exit the whole batch (or cancel a single review). */
   onClose: () => void;
   /** Skip only the current entry and continue the batch. Defaults to onClose. */
@@ -37,6 +39,7 @@ export function ProductReviewFlow({
   loading = false,
   loadingMessage = 'Looking up product…',
   onConfirm,
+  onRefreshLookup,
   onClose,
   onSkip,
   onExitToReview,
@@ -57,6 +60,13 @@ export function ProductReviewFlow({
     setShowDisambiguation(false);
     lastReviewToastRef.current = null;
   }, [data?.searchQuery, data?.variant, data?.photoUrl, data?.originalUpc, data?.originalSku]);
+
+  useEffect(() => {
+    if (!loading) return;
+    setResolvedData(null);
+    setShowDisambiguation(false);
+    lastReviewToastRef.current = null;
+  }, [loading]);
 
   const activeData = resolvedData ?? data;
 
@@ -164,6 +174,7 @@ export function ProductReviewFlow({
             ? () => setShowDisambiguation(true)
             : undefined
         }
+        onRefreshLookup={onRefreshLookup}
         onConfirm={onConfirm}
         onClose={onClose}
         onSkip={batchProgress ? skipOrClose : undefined}
