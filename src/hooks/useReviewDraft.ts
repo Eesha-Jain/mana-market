@@ -30,7 +30,9 @@ import {
 import {
   resolveDefaultPricing,
   resolveMarketPricePreference,
+  resolveTitleTemplate,
 } from '@/utils/settings';
+import { formatListingTitle } from '@/utils/titleTemplate';
 import type { TextCaseFormat } from '@/utils/textCase';
 import {
   applyReviewDefaultOffers,
@@ -40,7 +42,10 @@ import {
 interface UseReviewDraftOptions {
   data: ProductReviewData;
   matchedProduct: Product | null;
-  onConfirm: (payload: ProductReviewConfirmPayload, leaveAsDraft?: boolean) => void;
+  onConfirm: (
+    payload: ProductReviewConfirmPayload,
+    leaveAsDraft?: boolean,
+  ) => void | Promise<void>;
 }
 
 export function useReviewDraft({ data, matchedProduct, onConfirm }: UseReviewDraftOptions) {
@@ -78,10 +83,23 @@ export function useReviewDraft({ data, matchedProduct, onConfirm }: UseReviewDra
     ? (initialComposed.description || activeProduct?.description || buildInitialDescription(data.originalUpc, data.originalSku, data.importNotes))
     : (activeProduct?.description ?? initialComposed.description ?? buildInitialDescription(data.originalUpc, data.originalSku, data.importNotes) ?? '');
 
+  const titleTemplate = resolveTitleTemplate(settings);
+
+  /** Case transform first, then the template, so its literal text is untouched. */
+  const buildTemplatedTitle = (rawTitle: string): string =>
+    formatListingTitle(titleTemplate, {
+      matchedTitle: applyDefaultTitleCase(rawTitle),
+      setName: data.parseResult?.setName,
+      productType: data.parseResult?.packType,
+      brand: activeProduct?.brand,
+    });
+
+  const templatedDefaultTitle = buildTemplatedTitle(defaultTitle);
+
   const reviewItemKey = `${data.variant}|${data.searchQuery}|${data.photoUrl ?? ''}|${data.originalUpc ?? ''}|${data.originalSku ?? ''}`;
 
   const [lineAssignments, setLineAssignments] = useState<OcrLineAssignment[]>(initialAssignments);
-  const [title, setTitle] = useState(() => applyDefaultTitleCase(defaultTitle));
+  const [title, setTitle] = useState(templatedDefaultTitle);
   const [description, setDescription] = useState(() =>
     applyDefaultDescriptionCase(defaultDescription),
   );
@@ -105,8 +123,11 @@ export function useReviewDraft({ data, matchedProduct, onConfirm }: UseReviewDra
   const [pendingDefaultOffers, setPendingDefaultOffers] = useState<
     ReturnType<typeof collectReviewDefaultOffers>
   >([]);
+  const [saving, setSaving] = useState(false);
   const initialPricingRef = useRef(pricingDefaults);
   const leaveAsDraftRef = useRef(false);
+  const mountedRef = useRef(true);
+  useEffect(() => () => { mountedRef.current = false; }, []);
 
   const initialImageCandidates = useMemo(
     () => collectReviewImageCandidates(data, activeProduct),
@@ -128,7 +149,7 @@ export function useReviewDraft({ data, matchedProduct, onConfirm }: UseReviewDra
     setLineAssignments(initialAssignments);
     setTitleEditedManually(false);
     setDescriptionEditedManually(false);
-    setTitle(applyDefaultTitleCase(defaultTitle));
+    setTitle(templatedDefaultTitle);
     setDescription(applyDefaultDescriptionCase(defaultDescription));
     setPricingMode(pricingDefaults.pricingMode);
     setPercentBelow(pricingDefaults.percentBelow);
@@ -143,11 +164,9 @@ export function useReviewDraft({ data, matchedProduct, onConfirm }: UseReviewDra
   }, [
     reviewItemKey,
     initialAssignments,
-    defaultTitle,
+    templatedDefaultTitle,
     defaultDescription,
-    pricingDefaults.pricingMode,
-    pricingDefaults.percentBelow,
-    pricingDefaults.manualPrice,
+    pricingDefaults,
     applyDefaultTitleCase,
     applyDefaultDescriptionCase,
     initialSelectedUrl,
@@ -168,11 +187,18 @@ export function useReviewDraft({ data, matchedProduct, onConfirm }: UseReviewDra
 
   useEffect(() => {
     if (titleEditedManually) return;
-    const nextTitle = applyDefaultTitleCase(defaultTitle);
-    if (nextTitle.trim()) {
-      setTitle(nextTitle);
+    if (templatedDefaultTitle.trim()) {
+      setTitle(templatedDefaultTitle);
     }
-  }, [defaultTitle, titleEditedManually, applyDefaultTitleCase]);
+  }, [templatedDefaultTitle, titleEditedManually]);
+
+  /** "Reapply template" — discards manual edits and rebuilds from the match. */
+  const reapplyTitleTemplate = () => {
+    const next = buildTemplatedTitle(defaultTitle);
+    if (!next.trim()) return;
+    setTitle(next);
+    setTitleEditedManually(false);
+  };
 
   const imageCandidates = useMemo(
     () => collectReviewImageCandidates(data, activeProduct, imageSelection.userImageUrl),
@@ -298,7 +324,26 @@ export function useReviewDraft({ data, matchedProduct, onConfirm }: UseReviewDra
     };
   };
 
+  /** The `*` markers are real: title and condition must be set before saving. */
+  const confirmBlockedReason = !title.trim()
+    ? 'Add a listing title to continue'
+    : !condition
+      ? 'Choose a condition to continue'
+      : null;
+
+  /** Runs onConfirm with an in-flight flag so the footer can block double-submits. */
+  const runConfirm = async (payload: ProductReviewConfirmPayload, leaveAsDraft: boolean) => {
+    if (saving) return;
+    setSaving(true);
+    try {
+      await onConfirm(payload, leaveAsDraft);
+    } finally {
+      if (mountedRef.current) setSaving(false);
+    }
+  };
+
   const handleConfirm = (leaveAsDraft = false) => {
+    if (saving || confirmBlockedReason) return;
     const payload = buildConfirmPayload();
     if (!payload) return;
 
@@ -321,13 +366,13 @@ export function useReviewDraft({ data, matchedProduct, onConfirm }: UseReviewDra
       return;
     }
 
-    onConfirm(payload, leaveAsDraft);
+    void runConfirm(payload, leaveAsDraft);
   };
 
   const finishConfirm = (payload: ProductReviewConfirmPayload) => {
     setPendingConfirmPayload(null);
     setPendingDefaultOffers([]);
-    onConfirm(payload, leaveAsDraftRef.current);
+    void runConfirm(payload, leaveAsDraftRef.current);
   };
 
   const handleSaveDefaultsConfirm = () => {
@@ -361,6 +406,9 @@ export function useReviewDraft({ data, matchedProduct, onConfirm }: UseReviewDra
     title,
     setTitle,
     setTitleEditedManually,
+    reapplyTitleTemplate,
+    /** True when the current title already matches the template output. */
+    titleMatchesTemplate: title.trim() === templatedDefaultTitle.trim(),
     description,
     setDescription,
     setDescriptionEditedManually,
@@ -392,6 +440,8 @@ export function useReviewDraft({ data, matchedProduct, onConfirm }: UseReviewDra
     resetLabelAssignments,
     handleConfirm,
     handleConfirmAsDraft: () => handleConfirm(true),
+    saving,
+    confirmBlockedReason,
     pendingDefaultOffers,
     handleSaveDefaultsConfirm,
     handleSaveDefaultsDecline,

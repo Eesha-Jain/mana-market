@@ -132,6 +132,13 @@
   font-weight: 500;
 }
 
+.settings-field-desc {
+  margin: 0;
+  font-size: 0.8rem;
+  color: var(--text-muted);
+  line-height: 1.45;
+}
+
 .settings-footnote {
   margin: 16px 0 0;
   font-size: 0.85rem;

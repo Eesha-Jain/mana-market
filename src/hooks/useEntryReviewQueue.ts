@@ -1,15 +1,24 @@
 'use client';
 
 import { useRef, useState } from 'react';
-import type { ItemSource, LookupStatus, Product, UserItemWithCatalog, WorkflowStatus } from '@/types';
+import type {
+  ItemCondition,
+  ItemSource,
+  LookupStatus,
+  PricingMode,
+  Product,
+  UserItemWithCatalog,
+  WorkflowStatus,
+} from '@/types';
 import { LOOKUP_STATUS, WORKFLOW_STATUS } from '@/types';
 import type { EntryReviewDraft } from '@/utils/review';
 import {
   buildEntryProductReviewData,
+  resolveConfirmedPricing,
   type ProductReviewConfirmPayload,
   type ProductReviewData,
 } from '@/utils/review';
-import { lookupStatusFromMatch, workflowAfterReviewConfirm } from '@/utils/items';
+import { lookupStatusFromMatch } from '@/utils/items';
 import { calculateDraftPrice } from '@/utils/pricing';
 
 interface QueuedEntry extends EntryReviewDraft {
@@ -27,7 +36,13 @@ interface UseEntryReviewQueueOptions {
     updates: Partial<UserItemWithCatalog> & { product?: Product },
   ) => Promise<UserItemWithCatalog>;
   removeItem: (id: string) => void;
+  /** Surfaces failures that would otherwise be silent, e.g. a toast. */
+  onError?: (message: string) => void;
+  /** Pricing defaults from user settings, used when saving un-reviewed drafts. */
+  draftPricing?: { pricingMode: PricingMode; percentBelow: number };
 }
+
+const FALLBACK_DRAFT_PRICING = { pricingMode: 'market' as const, percentBelow: 10 };
 
 function productFromReviewData(data: ProductReviewData | null): Product | null {
   if (!data) return null;
@@ -42,17 +57,21 @@ function lookupStatusFromReviewData(data: ProductReviewData | null): LookupStatu
   return lookupStatusFromMatch(!!productFromReviewData(data));
 }
 
-function stubOverridesFromDraft(draft: EntryReviewDraft) {
+function stubOverridesFromDraft(
+  draft: EntryReviewDraft,
+  pricing: { pricingMode: PricingMode; percentBelow: number },
+) {
   return {
     originalUpc: draft.originalUpc ?? null,
     originalSku: draft.originalSku ?? null,
+    originalInput: draft.originalInput || null,
     quantity: draft.quantity,
     condition: draft.condition,
     notes: draft.description,
     customDescription: draft.description || null,
     customTitle: draft.query || null,
-    pricingMode: (draft.manualPrice > 0 ? 'manual' : 'market') as 'manual' | 'market',
-    percentBelow: 10,
+    pricingMode: draft.manualPrice > 0 ? ('manual' as const) : pricing.pricingMode,
+    percentBelow: pricing.percentBelow,
     price: draft.manualPrice > 0 ? draft.manualPrice : 0,
     workflowStatus: WORKFLOW_STATUS.Draft,
     lookupStatus: LOOKUP_STATUS.Idle,
@@ -62,15 +81,8 @@ function stubOverridesFromDraft(draft: EntryReviewDraft) {
 function reviewUpdatesFromPayload(
   payload: ProductReviewConfirmPayload,
   workflowStatus: WorkflowStatus,
+  price: number,
 ) {
-  const marketPrice = payload.product?.marketPrice ?? null;
-  const price =
-    calculateDraftPrice(marketPrice, {
-      pricingMode: payload.pricingMode,
-      percentBelow: payload.percentBelow,
-      manualPrice: payload.price,
-    }) ?? payload.price;
-
   return {
     query: payload.query,
     customTitle: payload.customTitle,
@@ -103,6 +115,8 @@ export function useEntryReviewQueue({
   addItem,
   applyReviewToItem,
   removeItem,
+  onError,
+  draftPricing = FALLBACK_DRAFT_PRICING,
 }: UseEntryReviewQueueOptions) {
   const [entryQueue, setEntryQueue] = useState<QueuedEntry[]>([]);
   const [entryIndex, setEntryIndex] = useState(0);
@@ -111,17 +125,23 @@ export function useEntryReviewQueue({
   const [entryLookupLoading, setEntryLookupLoading] = useState(false);
   const [entrySavingRemaining, setEntrySavingRemaining] = useState(false);
   const [entryBootstrapping, setEntryBootstrapping] = useState(false);
+  const [draftImportProgress, setDraftImportProgress] = useState<{
+    done: number;
+    total: number;
+  } | null>(null);
 
   const entryQueueRef = useRef(entryQueue);
   const entryIndexRef = useRef(entryIndex);
   const entryReviewActiveRef = useRef(entryReviewActive);
   const entryReviewDataRef = useRef(entryReviewData);
+  const bootstrapGenerationRef = useRef(0);
   entryQueueRef.current = entryQueue;
   entryIndexRef.current = entryIndex;
   entryReviewActiveRef.current = entryReviewActive;
   entryReviewDataRef.current = entryReviewData;
 
   const finishEntryQueue = () => {
+    bootstrapGenerationRef.current += 1;
     setEntryQueue([]);
     setEntryIndex(0);
     setEntryReviewActive(false);
@@ -131,17 +151,22 @@ export function useEntryReviewQueue({
     setEntryBootstrapping(false);
   };
 
-  const processEntryDraftAt = async (index: number, drafts = entryQueueRef.current) => {
+  const processEntryDraftAt = async (
+    index: number,
+    drafts = entryQueueRef.current,
+    options: { forceRefresh?: boolean } = {},
+  ) => {
     const draft = drafts[index];
     if (!draft) {
       finishEntryQueue();
       return;
     }
 
+    // Keep prior review data mounted during refresh so the form is not torn down.
+    // Confirm/skip/advance clear data explicitly when moving to another entry.
     setEntryLookupLoading(true);
-    setEntryReviewData(null);
     try {
-      const data = await buildEntryProductReviewData(draft);
+      const data = await buildEntryProductReviewData(draft, options);
       setEntryReviewData(data);
     } finally {
       setEntryLookupLoading(false);
@@ -150,12 +175,13 @@ export function useEntryReviewQueue({
 
   const refreshCurrentEntryLookup = () => {
     if (!entryReviewActiveRef.current) return;
-    void processEntryDraftAt(entryIndexRef.current);
+    void processEntryDraftAt(entryIndexRef.current, entryQueueRef.current, { forceRefresh: true });
   };
 
   const startEntryReview = (drafts: EntryReviewDraft[]) => {
     if (!drafts.length || entryReviewActiveRef.current || entryBootstrapping) return;
 
+    const generation = ++bootstrapGenerationRef.current;
     setEntryBootstrapping(true);
     setEntryReviewActive(true);
     setEntryIndex(0);
@@ -166,18 +192,37 @@ export function useEntryReviewQueue({
       const queued: QueuedEntry[] = [];
       try {
         for (const draft of drafts) {
-          const item = await addItem(draft.query, draft.source, stubOverridesFromDraft(draft));
+          if (bootstrapGenerationRef.current !== generation) {
+            for (const entry of queued) removeItem(entry.itemId);
+            return;
+          }
+          const item = await addItem(
+            draft.query,
+            draft.source,
+            stubOverridesFromDraft(draft, draftPricing),
+          );
           queued.push({ ...draft, itemId: item.id });
+        }
+        if (bootstrapGenerationRef.current !== generation) {
+          for (const entry of queued) removeItem(entry.itemId);
+          return;
         }
         setEntryQueue(queued);
         entryQueueRef.current = queued;
         setEntryBootstrapping(false);
         await processEntryDraftAt(0, queued);
-      } catch {
+      } catch (err) {
+        if (bootstrapGenerationRef.current !== generation) {
+          for (const entry of queued) removeItem(entry.itemId);
+          return;
+        }
         for (const entry of queued) {
           removeItem(entry.itemId);
         }
         finishEntryQueue();
+        onError?.(
+          err instanceof Error ? err.message : 'Could not start the review. Nothing was saved.',
+        );
       }
     })();
   };
@@ -199,23 +244,23 @@ export function useEntryReviewQueue({
     const current = entryQueueRef.current[entryIndexRef.current];
     if (!current) return;
 
-    const marketPrice = payload.product?.marketPrice ?? null;
-    const price =
-      calculateDraftPrice(marketPrice, {
-        pricingMode: payload.pricingMode,
-        percentBelow: payload.percentBelow,
-        manualPrice: payload.price,
-      }) ?? payload.price;
-
-    const workflowStatus = workflowAfterReviewConfirm(price, leaveAsDraft);
-    await applyReviewToItem(current.itemId, reviewUpdatesFromPayload(payload, workflowStatus));
+    const { price, workflowStatus } = resolveConfirmedPricing(payload, leaveAsDraft);
+    await applyReviewToItem(
+      current.itemId,
+      reviewUpdatesFromPayload(payload, workflowStatus, price),
+    );
   };
 
   const handleConfirmEntry = (payload: ProductReviewConfirmPayload, leaveAsDraft = false) => {
-    void persistConfirm(payload, leaveAsDraft).then(() => {
-      setEntryReviewData(null);
-      advanceEntryQueue();
-    });
+    void persistConfirm(payload, leaveAsDraft)
+      .then(() => {
+        setEntryReviewData(null);
+        advanceEntryQueue();
+      })
+      // Staying on the current entry keeps the user's edits so they can retry.
+      .catch((err: unknown) => {
+        onError?.(err instanceof Error ? err.message : 'Could not save this item.');
+      });
   };
 
   const handleSkipEntry = () => {
@@ -224,6 +269,62 @@ export function useEntryReviewQueue({
   };
 
   const entrySavingRef = useRef(false);
+
+  /**
+   * Look each stubbed draft up and save it as a Draft without opening review.
+   * Shared by "finish later" and "Import as drafts"; one row failing does not
+   * abandon the rest.
+   */
+  const enrichQueuedDrafts = async (
+    queued: QueuedEntry[],
+    options: { firstReviewData?: ProductReviewData | null } = {},
+  ): Promise<{ saved: number; failed: number }> => {
+    let saved = 0;
+    let failed = 0;
+
+    for (let i = 0; i < queued.length; i++) {
+      const draft = queued[i]!;
+      setDraftImportProgress({ done: i, total: queued.length });
+
+      const reviewData =
+        i === 0 && options.firstReviewData
+          ? options.firstReviewData
+          : await buildEntryProductReviewData(draft).catch(() => null);
+
+      const product = productFromReviewData(reviewData);
+      const isManual = draft.manualPrice > 0;
+      const price = isManual
+        ? draft.manualPrice
+        : calculateDraftPrice(product?.marketPrice ?? null, {
+            pricingMode: draftPricing.pricingMode,
+            percentBelow: draftPricing.percentBelow,
+            manualPrice: 0,
+          }) ?? 0;
+
+      try {
+        await applyReviewToItem(draft.itemId, {
+          originalUpc: draft.originalUpc ?? null,
+          originalSku: draft.originalSku ?? null,
+          quantity: draft.quantity,
+          condition: draft.condition,
+          notes: draft.description,
+          customDescription: draft.description || null,
+          pricingMode: isManual ? 'manual' : draftPricing.pricingMode,
+          percentBelow: draftPricing.percentBelow,
+          price,
+          lookupStatus: lookupStatusFromReviewData(reviewData),
+          product: product ?? undefined,
+          workflowStatus: WORKFLOW_STATUS.Draft,
+        });
+        saved += 1;
+      } catch {
+        failed += 1;
+      }
+    }
+
+    setDraftImportProgress(null);
+    return { saved, failed };
+  };
 
   /** Close the batch: enrich remaining drafts (already stubbed), keep as draft. */
   const handleExitSaveRemaining = async (): Promise<number> => {
@@ -244,35 +345,54 @@ export function useEntryReviewQueue({
     setEntryReviewData(null);
 
     try {
-      for (let i = 0; i < remaining.length; i++) {
-        const draft = remaining[i]!;
-        const reviewData = i === 0 && currentReview
-          ? currentReview
-          : await buildEntryProductReviewData(draft).catch(() => null);
-
-        const product = productFromReviewData(reviewData);
-        const price =
-          draft.manualPrice > 0 ? draft.manualPrice : (product?.marketPrice ?? 0);
-
-        await applyReviewToItem(draft.itemId, {
-          originalUpc: draft.originalUpc ?? null,
-          originalSku: draft.originalSku ?? null,
-          quantity: draft.quantity,
-          condition: draft.condition,
-          notes: draft.description,
-          customDescription: draft.description || null,
-          pricingMode: draft.manualPrice > 0 ? 'manual' : 'market',
-          percentBelow: 10,
-          price,
-          lookupStatus: lookupStatusFromReviewData(reviewData),
-          product: product ?? undefined,
-          workflowStatus: WORKFLOW_STATUS.Draft,
-        });
+      const { saved, failed } = await enrichQueuedDrafts(remaining, {
+        firstReviewData: currentReview,
+      });
+      if (failed > 0) {
+        onError?.(`${failed} of ${remaining.length} items could not be saved.`);
       }
-      return remaining.length;
+      return saved;
     } finally {
       entrySavingRef.current = false;
       finishEntryQueue();
+    }
+  };
+
+  /**
+   * Import rows straight to Draft, skipping the review modal entirely.
+   * Returns how many were saved so the caller can toast.
+   */
+  const importEntriesAsDrafts = async (
+    drafts: EntryReviewDraft[],
+  ): Promise<{ saved: number; failed: number }> => {
+    if (!drafts.length || entrySavingRef.current || entryReviewActiveRef.current) {
+      return { saved: 0, failed: 0 };
+    }
+
+    entrySavingRef.current = true;
+    setDraftImportProgress({ done: 0, total: drafts.length });
+
+    const queued: QueuedEntry[] = [];
+    try {
+      for (const draft of drafts) {
+        try {
+          const item = await addItem(
+            draft.query,
+            draft.source,
+            stubOverridesFromDraft(draft, draftPricing),
+          );
+          queued.push({ ...draft, itemId: item.id });
+        } catch {
+          // Counted as a failure below; the rest of the import continues.
+        }
+      }
+
+      const { saved, failed } = await enrichQueuedDrafts(queued);
+      const stubFailures = drafts.length - queued.length;
+      return { saved, failed: failed + stubFailures };
+    } finally {
+      entrySavingRef.current = false;
+      setDraftImportProgress(null);
     }
   };
 
@@ -286,6 +406,37 @@ export function useEntryReviewQueue({
       if (entry) removeItem(entry.itemId);
     }
     finishEntryQueue();
+  };
+
+  /** Abort bootstrap (Cancel while creating drafts) or cancel the open review queue. */
+  const handleAbortBootstrapOrCancel = () => {
+    if (entryBootstrapping) {
+      bootstrapGenerationRef.current += 1;
+      for (const entry of entryQueueRef.current) {
+        removeItem(entry.itemId);
+      }
+      finishEntryQueue();
+      return;
+    }
+    handleCancelQueue();
+  };
+
+  /** Apply a condition to every queued draft after the current one (stubs + in-memory). */
+  const applyConditionToRemaining = (condition: ItemCondition) => {
+    const index = entryIndexRef.current;
+    const next = entryQueueRef.current.map((entry, i) =>
+      i > index ? { ...entry, condition } : entry,
+    );
+    entryQueueRef.current = next;
+    setEntryQueue(next);
+
+    for (let i = index + 1; i < next.length; i++) {
+      const entry = next[i];
+      if (!entry) continue;
+      void applyReviewToItem(entry.itemId, { condition }).catch((err: unknown) => {
+        onError?.(err instanceof Error ? err.message : 'Could not update remaining condition.');
+      });
+    }
   };
 
   const entryBatchLabel =
@@ -318,11 +469,15 @@ export function useEntryReviewQueue({
     remainingCount,
     currentDraft,
     entryIndex,
+    draftImportProgress,
     startEntryReview,
+    importEntriesAsDrafts,
     refreshCurrentEntryLookup,
     handleConfirmEntry,
     handleSkipEntry,
     handleExitSaveRemaining,
     handleCancelQueue,
+    handleAbortBootstrapOrCancel,
+    applyConditionToRemaining,
   };
 }

@@ -1,11 +1,22 @@
 'use client';
 
-import { useMemo, useState } from 'react';
-import type { ItemCondition, MarketPricePreference, UserItemWithCatalog } from '@/types';
-import { LOOKUP_STATUS } from '@/types';
+import { useEffect, useMemo, useState } from 'react';
+import type {
+  ItemCondition,
+  MarketPricePreference,
+  MarketplaceListing,
+  MarketplacePlatform,
+  Product,
+  UserItemWithCatalog,
+} from '@/types';
+import { LOOKUP_STATUS, MARKETPLACE_LABELS } from '@/types';
 import type { ProductImageSelection } from '@/components/review/ProductImagePicker';
 import { ItemModalShell } from '@/components/listings/ItemModalShell';
 import { ProductMatchInsight } from '@/components/review/ProductMatchInsight';
+import { AmbiguousModal } from '@/components/review/AmbiguousModal';
+import { ConfirmDialog } from '@/components/ui/ConfirmDialog';
+import { OriginalInputPanel } from './OriginalInputPanel';
+import { TagPicker } from './TagPicker';
 import { collectReviewImageCandidates } from '@/utils/review';
 import { useUserSettings } from '@/contexts/UserSettingsContext';
 import { useInventory } from '@/contexts/InventoryContext';
@@ -18,7 +29,7 @@ import {
   optionDisplayLabel,
   resolveProductMarketSelection,
 } from '@/utils/marketPrice';
-import { resolveSearchParams, searchProduct } from '@/utils/search';
+import { formatPrice, resolveSearchParams, searchProduct } from '@/utils/search';
 import {
   catalogToProduct,
   getDetectedTitle,
@@ -28,6 +39,16 @@ import {
   getItemUpc,
   patchItemListingDescription,
 } from '@/utils/items';
+import { formatSchemaOrDbError } from '@/utils/schemaError';
+
+export interface UserItemModalNavigation {
+  index: number;
+  total: number;
+  hasPrev: boolean;
+  hasNext: boolean;
+  onPrev: () => void;
+  onNext: () => void;
+}
 
 interface UserItemModalProps {
   item: UserItemWithCatalog;
@@ -39,6 +60,21 @@ interface UserItemModalProps {
   saveAsDraftLabel?: string;
   onDelete?: () => void;
   readOnly?: boolean;
+  /** Move Ready item back to Reviewed for editing. */
+  onUnlockEdit?: () => void;
+  navigation?: UserItemModalNavigation;
+}
+
+function findPendingGuidedListing(
+  listings: UserItemWithCatalog['marketplaceListings'],
+): { platform: MarketplacePlatform; listing: MarketplaceListing } | null {
+  for (const platform of ['facebook', 'tcgplayer'] as const) {
+    const listing = listings[platform];
+    if (listing?.status === 'pending') {
+      return { platform, listing };
+    }
+  }
+  return null;
 }
 
 export function UserItemModal({
@@ -50,9 +86,11 @@ export function UserItemModal({
   saveAsDraftLabel,
   onDelete,
   readOnly = false,
+  onUnlockEdit,
+  navigation,
 }: UserItemModalProps) {
   const { settings } = useUserSettings();
-  const { applyReviewToItem } = useInventory();
+  const { applyReviewToItem, updateItem } = useInventory();
   const toast = useToast();
   const product = useMemo(() => catalogToProduct(item.catalog, item), [item]);
 
@@ -76,6 +114,43 @@ export function UserItemModal({
   }));
   const [refreshing, setRefreshing] = useState(false);
   const [lookupMessage, setLookupMessage] = useState<string | null>(null);
+  /** Candidates from the last ambiguous refresh — kept so "Change" stays available. */
+  const [ambiguousOptions, setAmbiguousOptions] = useState<Product[] | null>(null);
+  const [pickerOpen, setPickerOpen] = useState(false);
+  /** True when a refresh could not confirm the match, so what's shown may be wrong. */
+  const [matchStale, setMatchStale] = useState(false);
+  const [discardConfirmOpen, setDiscardConfirmOpen] = useState(false);
+  const [pendingNav, setPendingNav] = useState<'prev' | 'next' | null>(null);
+
+  const isDirty = useMemo(() => {
+    if (readOnly) return false;
+    const initialTitle = getItemTitle(item);
+    const initialDescription = getItemListingDescription(item);
+    const initialImages = getItemSelectedImageUrls(item);
+    return (
+      title !== initialTitle ||
+      description !== initialDescription ||
+      quantity !== item.quantity ||
+      condition !== item.condition ||
+      pricingMode !== item.pricingMode ||
+      percentBelow !== item.percentBelow ||
+      manualPrice !== item.price ||
+      (selectedMarketPriceSource ?? null) !== (item.selectedMarketPriceSource ?? null) ||
+      JSON.stringify(imageSelection.selectedUrls) !== JSON.stringify(initialImages)
+    );
+  }, [
+    readOnly,
+    item,
+    title,
+    description,
+    quantity,
+    condition,
+    pricingMode,
+    percentBelow,
+    manualPrice,
+    selectedMarketPriceSource,
+    imageSelection.selectedUrls,
+  ]);
 
   const reviewData = useMemo(
     () => ({
@@ -130,8 +205,169 @@ export function UserItemModal({
     [marketPrice, pricingMode, percentBelow, manualPrice],
   );
 
+  // Reset form when navigating to another item.
+  useEffect(() => {
+    setTitle(getItemTitle(item));
+    setDescription(getItemListingDescription(item));
+    setQuantity(item.quantity);
+    setCondition(item.condition);
+    setPricingMode(item.pricingMode);
+    setPercentBelow(item.percentBelow);
+    setManualPrice(item.price);
+    setSelectedMarketPriceSource(item.selectedMarketPriceSource ?? undefined);
+    setImageSelection({
+      selectedUrls: getItemSelectedImageUrls(item),
+      userImageUrl: item.userImageUrl ?? undefined,
+      preferredImageSource: item.preferredImageSource ?? 'catalog',
+    });
+    setLookupMessage(null);
+    setAmbiguousOptions(null);
+    setPickerOpen(false);
+    setMatchStale(false);
+    setDiscardConfirmOpen(false);
+    setPendingNav(null);
+  }, [item.id]); // eslint-disable-line react-hooks/exhaustive-deps -- intentional reset on id change
+
+  useEffect(() => {
+    if (!navigation) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      const target = e.target as HTMLElement | null;
+      const tag = target?.tagName;
+      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || target?.isContentEditable) {
+        return;
+      }
+      if (e.key === 'ArrowLeft') {
+        e.preventDefault();
+        if (!navigation.hasPrev) return;
+        if (isDirty) {
+          setPendingNav('prev');
+          setDiscardConfirmOpen(true);
+          return;
+        }
+        navigation.onPrev();
+      } else if (e.key === 'ArrowRight') {
+        e.preventDefault();
+        if (!navigation.hasNext) return;
+        if (isDirty) {
+          setPendingNav('next');
+          setDiscardConfirmOpen(true);
+          return;
+        }
+        navigation.onNext();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [navigation, isDirty]);
+
+  const pendingGuided = findPendingGuidedListing(item.marketplaceListings);
+  // Allow marking guided listings live even when the rest of the modal is read-only.
+  const listedToggle = pendingGuided
+    ? {
+        checked: false,
+        onChange: (checked: boolean) => {
+          if (!checked || !pendingGuided) return;
+          const { platform, listing } = pendingGuided;
+          const nextListings = {
+            ...item.marketplaceListings,
+            [platform]: {
+              ...listing,
+              status: 'active' as const,
+              lastSyncedAt: new Date().toISOString(),
+            },
+          };
+          updateItem(item.id, { marketplaceListings: nextListings });
+          onItemUpdated?.({ ...item, marketplaceListings: nextListings });
+          toast.success(`Marked live on ${MARKETPLACE_LABELS[platform]}.`);
+        },
+      }
+    : undefined;
+
   const detectedTitle = getDetectedTitle(item);
   const itemUpc = getItemUpc(item);
+
+  const requestClose = () => {
+    if (isDirty) {
+      setPendingNav(null);
+      setDiscardConfirmOpen(true);
+      return;
+    }
+    onClose();
+  };
+
+  const requestNavigate = (dir: 'prev' | 'next') => {
+    if (!navigation) return;
+    if (dir === 'prev' && !navigation.hasPrev) return;
+    if (dir === 'next' && !navigation.hasNext) return;
+    if (isDirty) {
+      setPendingNav(dir);
+      setDiscardConfirmOpen(true);
+      return;
+    }
+    if (dir === 'prev') navigation.onPrev();
+    else navigation.onNext();
+  };
+
+  /**
+   * Re-price against a freshly matched product. Manual pricing is left alone —
+   * the user typed that number deliberately — but market and %-below listings
+   * are repriced so a refresh actually fixes a bad price.
+   */
+  const repricedFor = (nextProduct: Product): number | null => {
+    if (pricingMode === 'manual') return null;
+    const selection = resolveProductMarketSelection(
+      nextProduct,
+      marketPricePreference,
+      selectedMarketPriceSource ?? null,
+    );
+    return calculateDraftPrice(selection.price, { pricingMode, percentBelow, manualPrice });
+  };
+
+  const applyMatchedProduct = async (nextProduct: Product) => {
+    const previousPrice = item.price;
+    const nextPrice = repricedFor(nextProduct);
+
+    const next = await applyReviewToItem(item.id, {
+      product: nextProduct,
+      lookupStatus: LOOKUP_STATUS.Found,
+      ...(nextPrice != null ? { price: nextPrice } : {}),
+    });
+
+    const previousDetected = getDetectedTitle(item);
+    if (!title.trim() || title.trim() === previousDetected) {
+      setTitle(getItemTitle(next));
+    }
+
+    const previousDescription = getItemListingDescription(item);
+    if (!description.trim() || description.trim() === previousDescription) {
+      setDescription(getItemListingDescription(next));
+    }
+
+    setImageSelection(prev => {
+      if (prev.selectedUrls.length > 0) return prev;
+      return {
+        selectedUrls: getItemSelectedImageUrls(next),
+        userImageUrl: next.userImageUrl ?? undefined,
+        preferredImageSource: next.preferredImageSource ?? 'catalog',
+      };
+    });
+
+    setLookupMessage(null);
+    setMatchStale(false);
+    setAmbiguousOptions(null);
+    setPickerOpen(false);
+    onItemUpdated?.(next);
+
+    if (nextPrice != null && nextPrice !== previousPrice) {
+      toast.success(
+        `Match updated — price ${formatPrice(previousPrice)} → ${formatPrice(nextPrice)}`,
+      );
+    } else if (pricingMode === 'manual') {
+      toast.success('Match updated. Your manual price was kept.');
+    } else {
+      toast.success('Match refreshed — price unchanged.');
+    }
+  };
 
   const handleRefreshLookup = async () => {
     if (readOnly || refreshing) return;
@@ -144,56 +380,38 @@ export function UserItemModal({
         originalUpc: item.originalUpc ?? undefined,
         originalSku: item.originalSku ?? undefined,
       });
-      const result = await searchProduct(query, upc, sku);
+      const result = await searchProduct(query, upc, sku, { forceRefresh: true });
 
       if (result.type === 'found') {
-        const next = await applyReviewToItem(item.id, {
-          product: result.product,
-          lookupStatus: LOOKUP_STATUS.Found,
-        });
-
-        const previousDetected = getDetectedTitle(item);
-        if (!title.trim() || title.trim() === previousDetected) {
-          setTitle(getItemTitle(next));
-        }
-
-        const previousDescription = getItemListingDescription(item);
-        if (!description.trim() || description.trim() === previousDescription) {
-          setDescription(getItemListingDescription(next));
-        }
-
-        setImageSelection(prev => {
-          if (prev.selectedUrls.length > 0) return prev;
-          return {
-            selectedUrls: getItemSelectedImageUrls(next),
-            userImageUrl: next.userImageUrl ?? undefined,
-            preferredImageSource: next.preferredImageSource ?? 'catalog',
-          };
-        });
-
-        setLookupMessage(null);
-        onItemUpdated?.(next);
-        toast.success('Online match updated from Amazon & UPC');
+        await applyMatchedProduct(result.product);
         return;
       }
 
       if (result.type === 'ambiguous') {
+        // Drop the stale catalog so the UI stops showing a match we couldn't confirm.
         const next = await applyReviewToItem(item.id, {
           lookupStatus: LOOKUP_STATUS.Ambiguous,
+          clearCatalog: true,
         });
-        const message =
-          'Multiple online matches found. Refine the title or UPC, then refresh again.';
-        setLookupMessage(message);
+        setAmbiguousOptions(result.results);
+        setPickerOpen(true);
+        setMatchStale(true);
+        setLookupMessage(
+          result.reason
+            ? `${result.reason} Pick from ${result.results.length} candidates.`
+            : `Found ${result.results.length} possible matches — pick the right one.`,
+        );
         onItemUpdated?.(next);
-        toast.info(message);
         return;
       }
 
       if (result.type === 'not_found') {
         const next = await applyReviewToItem(item.id, {
           lookupStatus: LOOKUP_STATUS.NotFound,
+          clearCatalog: true,
         });
         const message = 'No online match found. You can still edit details manually.';
+        setMatchStale(true);
         setLookupMessage(message);
         onItemUpdated?.(next);
         toast.info(message);
@@ -204,7 +422,7 @@ export function UserItemModal({
       setLookupMessage(reason);
       toast.error(reason);
     } catch (err) {
-      const message = err instanceof Error ? err.message : 'Lookup failed.';
+      const message = formatSchemaOrDbError(err, 'Lookup failed.');
       setLookupMessage(message);
       toast.error(message);
     } finally {
@@ -212,9 +430,27 @@ export function UserItemModal({
     }
   };
 
-  const handleSave = () => {
+  const handleSelectAmbiguous = async (selected: Product) => {
+    setPickerOpen(false);
+    setRefreshing(true);
+    try {
+      await applyMatchedProduct(selected);
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : 'Could not apply that match.');
+    } finally {
+      setRefreshing(false);
+    }
+  };
+
+  const saveBlockedReason = !title.trim()
+    ? 'Add a listing title'
+    : !condition
+      ? 'Choose a condition'
+      : undefined;
+
+  const buildUpdates = (): Partial<UserItemWithCatalog> => {
     const selectedUrls = imageSelection.selectedUrls;
-    const updates: Partial<UserItemWithCatalog> = {
+    return {
       customTitle: title.trim() !== detectedTitle ? title.trim() : null,
       ...patchItemListingDescription(description),
       quantity,
@@ -228,52 +464,85 @@ export function UserItemModal({
       preferredImageSource: imageSelection.preferredImageSource,
       selectedMarketPriceSource: selectedMarketPriceSource ?? null,
     };
-    onSave(updates);
+  };
+
+  const handleSave = () => {
+    if (saveBlockedReason) {
+      toast.info(saveBlockedReason);
+      return;
+    }
+    onSave(buildUpdates());
     onClose();
   };
 
   const handleSaveAsDraft = () => {
     if (!onSaveAsDraft) return;
-    const selectedUrls = imageSelection.selectedUrls;
-    onSaveAsDraft({
-      customTitle: title.trim() !== detectedTitle ? title.trim() : null,
-      ...patchItemListingDescription(description),
-      quantity,
-      condition,
-      pricingMode,
-      percentBelow,
-      price: finalPrice ?? manualPrice,
-      imageUrl: selectedUrls[0] ?? null,
-      imageUrls: selectedUrls,
-      userImageUrl: imageSelection.userImageUrl ?? null,
-      preferredImageSource: imageSelection.preferredImageSource,
-      selectedMarketPriceSource: selectedMarketPriceSource ?? null,
-    });
+    onSaveAsDraft(buildUpdates());
   };
 
   return (
+    <>
     <ItemModalShell
       overlayClassName="modal-overlay--entry-review"
       modalClassName="photo-review-modal item-edit-modal"
       title="Edit item"
       subtitle={
         readOnly
-          ? 'This item is queued for export. Move it back to Reviewed to edit.'
+          ? 'This item is queued for export. Use Edit to move it back to Reviewed.'
           : 'Update listing details, pricing, and image before saving.'
       }
-      headerExtra={
-        !readOnly ? (
-          <button
-            type="button"
-            className="btn-secondary btn-sm item-edit-refresh-btn"
-            onClick={() => void handleRefreshLookup()}
-            disabled={refreshing}
-          >
-            {refreshing ? 'Looking up…' : 'Refresh match'}
-          </button>
-        ) : undefined
+      batchProgress={
+        navigation && navigation.total > 1
+          ? { current: navigation.index + 1, total: navigation.total }
+          : undefined
       }
-      onClose={onClose}
+      batchLabel="Item"
+      headerExtra={
+        <div className="item-edit-header-extra">
+          {navigation && navigation.total > 1 && (
+            <div className="item-nav-arrows" role="group" aria-label="Browse items">
+              <button
+                type="button"
+                className="btn-ghost btn-sm"
+                onClick={() => requestNavigate('prev')}
+                disabled={!navigation.hasPrev}
+                aria-label="Previous item"
+              >
+                ←
+              </button>
+              <button
+                type="button"
+                className="btn-ghost btn-sm"
+                onClick={() => requestNavigate('next')}
+                disabled={!navigation.hasNext}
+                aria-label="Next item"
+              >
+                →
+              </button>
+            </div>
+          )}
+          {readOnly && onUnlockEdit ? (
+            <button
+              type="button"
+              className="btn-secondary btn-sm"
+              onClick={onUnlockEdit}
+            >
+              Edit (move to Reviewed)
+            </button>
+          ) : null}
+          {!readOnly ? (
+            <button
+              type="button"
+              className="btn-secondary btn-sm item-edit-refresh-btn"
+              onClick={() => void handleRefreshLookup()}
+              disabled={refreshing}
+            >
+              {refreshing ? 'Looking up…' : 'Refresh match'}
+            </button>
+          ) : null}
+        </div>
+      }
+      onClose={requestClose}
       readOnly={readOnly}
       imageMissingBanner={
         imageSelection.selectedUrls.length === 0 ? (
@@ -286,6 +555,8 @@ export function UserItemModal({
       imageSelection={imageSelection}
       onImageChange={setImageSelection}
       imageAlt={title || 'Product'}
+      beforeForm={<OriginalInputPanel item={item} />}
+      afterForm={<TagPicker userItemId={item.id} readOnly={readOnly} />}
       titleValue={title}
       onTitleChange={setTitle}
       titlePlaceholder={detectedTitle || 'Product title…'}
@@ -308,7 +579,16 @@ export function UserItemModal({
           marketSourceLabel={marketSourceLabel}
           upc={itemUpc}
           emptyMessage={lookupMessage ?? undefined}
+          staleWarning={
+            matchStale && product
+              ? lookupMessage ??
+                'The last refresh could not confirm this match — the details below may be wrong.'
+              : undefined
+          }
           onRefresh={readOnly ? undefined : () => void handleRefreshLookup()}
+          onPickDifferent={
+            !readOnly && ambiguousOptions?.length ? () => setPickerOpen(true) : undefined
+          }
           refreshing={refreshing}
         />
       }
@@ -325,6 +605,14 @@ export function UserItemModal({
       onPricingModeChange={setPricingMode}
       onPercentBelowChange={setPercentBelow}
       onManualPriceChange={setManualPrice}
+      listedToggle={
+        listedToggle
+          ? {
+              checked: listedToggle.checked,
+              onChange: listedToggle.onChange,
+            }
+          : undefined
+      }
       onDelete={readOnly ? undefined : onDelete}
       footerBefore={
         !readOnly && onSaveAsDraft ? (
@@ -334,9 +622,47 @@ export function UserItemModal({
         ) : undefined
       }
       secondaryLabel={readOnly ? 'Close' : 'Cancel'}
-      onSecondary={onClose}
+      onSecondary={requestClose}
       primaryLabel={readOnly ? undefined : 'Save'}
       onPrimary={readOnly ? undefined : handleSave}
+      primaryDisabledReason={readOnly ? undefined : saveBlockedReason}
     />
+
+    {pickerOpen && ambiguousOptions?.length ? (
+      <AmbiguousModal
+        query={item.query}
+        results={ambiguousOptions}
+        subtitle={`${lookupMessage ? `${lookupMessage} ` : ''}Choosing one updates this listing's details and price.`}
+        overlayClassName="modal-overlay--stacked"
+        onSelect={product => void handleSelectAmbiguous(product)}
+        onClose={() => setPickerOpen(false)}
+      />
+    ) : null}
+
+    {discardConfirmOpen && (
+      <ConfirmDialog
+        title="Discard changes?"
+        message={
+          pendingNav
+            ? 'You have unsaved edits. Discard them and switch items?'
+            : 'You have unsaved edits on this item. Close without saving?'
+        }
+        confirmLabel="Discard"
+        danger
+        onConfirm={() => {
+          setDiscardConfirmOpen(false);
+          const dir = pendingNav;
+          setPendingNav(null);
+          if (dir === 'prev') navigation?.onPrev();
+          else if (dir === 'next') navigation?.onNext();
+          else onClose();
+        }}
+        onCancel={() => {
+          setPendingNav(null);
+          setDiscardConfirmOpen(false);
+        }}
+      />
+    )}
+    </>
   );
 }

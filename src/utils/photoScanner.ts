@@ -421,7 +421,7 @@ function enrichProductFromParse(
   const descParts = [
     product.description,
     parse.packType && `Type: ${parse.packType}`,
-    parse.cardCount && parse.cardCount,
+    parse.cardCount != null && `Cards: ${parse.cardCount}`,
   ].filter(Boolean);
 
   return {

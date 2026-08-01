@@ -4,6 +4,10 @@ import type { UserItemWithCatalog } from '@/types';
 import { MARKETPLACE_LABELS } from '@/types';
 import { getItemTitle, getItemUpc } from '@/utils/items';
 import { getLookupStatusLabel, getWorkflowStatusLabel } from '@/utils/items';
+import { ItemTagBadges } from './ItemTagBadges';
+
+export type InventorySortField = 'title' | 'price' | 'quantity' | 'updated';
+export type InventorySortDir = 'asc' | 'desc';
 
 interface InventoryTableProps {
   items: UserItemWithCatalog[];
@@ -14,6 +18,52 @@ interface InventoryTableProps {
   onToggleSelectAll?: () => void;
   selectable?: boolean;
   allowRemove?: boolean;
+  sortField?: InventorySortField;
+  sortDir?: InventorySortDir;
+  onSortChange?: (field: InventorySortField) => void;
+}
+
+function ariaSortValue(
+  field: InventorySortField,
+  sortField?: InventorySortField,
+  sortDir?: InventorySortDir,
+): 'ascending' | 'descending' | 'none' {
+  if (sortField !== field) return 'none';
+  return sortDir === 'asc' ? 'ascending' : 'descending';
+}
+
+function SortHeader({
+  label,
+  field,
+  sortField,
+  sortDir,
+  onSortChange,
+}: {
+  label: string;
+  field: InventorySortField;
+  sortField?: InventorySortField;
+  sortDir?: InventorySortDir;
+  onSortChange?: (field: InventorySortField) => void;
+}) {
+  const active = sortField === field;
+  const indicator = active ? (sortDir === 'asc' ? ' ↑' : ' ↓') : '';
+
+  if (!onSortChange) {
+    return <th>{label}</th>;
+  }
+
+  return (
+    <th aria-sort={ariaSortValue(field, sortField, sortDir)}>
+      <button
+        type="button"
+        className={`items-table-sort${active ? ' items-table-sort--active' : ''}`}
+        onClick={() => onSortChange(field)}
+      >
+        {label}
+        {indicator}
+      </button>
+    </th>
+  );
 }
 
 export function InventoryTable({
@@ -25,8 +75,13 @@ export function InventoryTable({
   onToggleSelectAll,
   selectable = false,
   allowRemove = true,
+  sortField,
+  sortDir,
+  onSortChange,
 }: InventoryTableProps) {
   const allSelected = selectable && items.length > 0 && items.every(i => selectedIds?.has(i.id));
+  const someSelected =
+    selectable && items.length > 0 && !allSelected && items.some(i => selectedIds?.has(i.id));
 
   return (
     <div className="items-table-wrapper">
@@ -38,24 +93,56 @@ export function InventoryTable({
                 <input
                   type="checkbox"
                   checked={allSelected}
+                  ref={el => {
+                    if (el) el.indeterminate = someSelected;
+                  }}
                   onChange={() => onToggleSelectAll?.()}
-                  aria-label="Select all"
+                  aria-label="Select all on this page"
                 />
               </th>
             )}
-            <th>Title</th>
+            <SortHeader
+              label="Title"
+              field="title"
+              sortField={sortField}
+              sortDir={sortDir}
+              onSortChange={onSortChange}
+            />
             <th>UPC</th>
-            <th>Price</th>
-            <th>Qty</th>
+            <SortHeader
+              label="Price"
+              field="price"
+              sortField={sortField}
+              sortDir={sortDir}
+              onSortChange={onSortChange}
+            />
+            <SortHeader
+              label="Qty"
+              field="quantity"
+              sortField={sortField}
+              sortDir={sortDir}
+              onSortChange={onSortChange}
+            />
+            <th>Tags</th>
             <th>Status</th>
             <th>Lookup</th>
             <th>Platforms</th>
+            <SortHeader
+              label="Updated"
+              field="updated"
+              sortField={sortField}
+              sortDir={sortDir}
+              onSortChange={onSortChange}
+            />
             {allowRemove && <th />}
           </tr>
         </thead>
         <tbody>
           {items.map(item => {
             const upc = getItemUpc(item);
+            const updated = item.updatedAt
+              ? new Date(item.updatedAt).toLocaleDateString()
+              : '—';
             return (
               <tr
                 key={item.id}
@@ -80,6 +167,9 @@ export function InventoryTable({
                 </td>
                 <td>${item.price.toFixed(2)}</td>
                 <td>{item.quantity}</td>
+                <td onClick={e => e.stopPropagation()}>
+                  <ItemTagBadges userItemId={item.id} />
+                </td>
                 <td>{getWorkflowStatusLabel(item.workflowStatus)}</td>
                 <td className="text-muted">{getLookupStatusLabel(item.lookupStatus)}</td>
                 <td className="text-muted">
@@ -87,6 +177,7 @@ export function InventoryTable({
                     .map(p => MARKETPLACE_LABELS[p as keyof typeof MARKETPLACE_LABELS] ?? p)
                     .join(', ') || '—'}
                 </td>
+                <td className="text-muted">{updated}</td>
                 {allowRemove && (
                   <td>
                     <button

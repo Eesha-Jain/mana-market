@@ -1,6 +1,7 @@
 import type { Metadata } from 'next';
 import { AuthProvider } from '@/contexts/AuthContext';
 import { InventoryProvider } from '@/contexts/InventoryContext';
+import { TagsProvider } from '@/contexts/TagsContext';
 import { ToastProvider } from '@/contexts/ToastContext';
 import { UserSettingsProvider } from '@/contexts/UserSettingsContext';
 import './globals.css';
@@ -20,7 +21,9 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
         <ToastProvider>
           <AuthProvider>
             <UserSettingsProvider>
-              <InventoryProvider>{children}</InventoryProvider>
+              <InventoryProvider>
+                <TagsProvider>{children}</TagsProvider>
+              </InventoryProvider>
             </UserSettingsProvider>
           </AuthProvider>
         </ToastProvider>

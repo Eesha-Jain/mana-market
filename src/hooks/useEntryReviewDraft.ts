@@ -13,7 +13,12 @@ import {
 import { composeFromAssignments, suggestInitialLineAssignments } from '@/utils/ocr';
 import { calculateDraftPrice } from '@/utils/pricing';
 import { resolveProductMarketPrice, resolveProductMarketSelection } from '@/utils/pricing';
-import { resolveDefaultPricing, resolveMarketPricePreference } from '@/utils/settings';
+import {
+  resolveDefaultPricing,
+  resolveMarketPricePreference,
+  resolveTitleTemplate,
+} from '@/utils/settings';
+import { formatListingTitle } from '@/utils/titleTemplate';
 
 function buildInitialImageSelection(
   data: ProductReviewData,
@@ -71,7 +76,20 @@ export function useEntryReviewDraft({ data, matchedProduct }: UseEntryReviewDraf
 
   const reviewItemKey = `${data.variant}|${data.searchQuery}|${data.photoUrl ?? ''}|${data.originalUpc ?? ''}`;
 
-  const [title, setTitle] = useState(() => applyDefaultTitleCase(defaultTitle));
+  const titleTemplate = resolveTitleTemplate(settings);
+
+  /** Case transform first, then the template, so its literal text is untouched. */
+  const buildTemplatedTitle = (rawTitle: string): string =>
+    formatListingTitle(titleTemplate, {
+      matchedTitle: applyDefaultTitleCase(rawTitle),
+      setName: data.parseResult?.setName,
+      productType: data.parseResult?.packType,
+      brand: activeProduct?.brand,
+    });
+
+  const templatedDefaultTitle = buildTemplatedTitle(defaultTitle);
+
+  const [title, setTitle] = useState(templatedDefaultTitle);
   const [description, setDescription] = useState(() => applyDefaultDescriptionCase(defaultDescription));
   const [quantity, setQuantity] = useState(data.initialQuantity);
   const [condition, setCondition] = useState<ItemCondition | null>(data.initialCondition);
@@ -94,7 +112,7 @@ export function useEntryReviewDraft({ data, matchedProduct }: UseEntryReviewDraf
   );
 
   useEffect(() => {
-    setTitle(applyDefaultTitleCase(defaultTitle));
+    setTitle(templatedDefaultTitle);
     setDescription(applyDefaultDescriptionCase(defaultDescription));
     setQuantity(data.initialQuantity);
     setCondition(data.initialCondition);
@@ -104,10 +122,9 @@ export function useEntryReviewDraft({ data, matchedProduct }: UseEntryReviewDraf
     setImageSelection(buildInitialImageSelection(data, initialSelectedUrl));
   }, [
     reviewItemKey,
-    defaultTitle,
+    templatedDefaultTitle,
     defaultDescription,
-    data.initialQuantity,
-    data.initialCondition,
+    data,
     pricingDefaults.pricingMode,
     pricingDefaults.percentBelow,
     pricingDefaults.manualPrice,
@@ -201,6 +218,11 @@ export function useEntryReviewDraft({ data, matchedProduct }: UseEntryReviewDraf
     activeProduct,
     title,
     setTitle,
+    reapplyTitleTemplate: () => {
+      const next = buildTemplatedTitle(defaultTitle);
+      if (next.trim()) setTitle(next);
+    },
+    titleMatchesTemplate: title.trim() === templatedDefaultTitle.trim(),
     description,
     setDescription,
     quantity,

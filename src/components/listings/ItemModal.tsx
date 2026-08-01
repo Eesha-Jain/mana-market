@@ -9,6 +9,5 @@ export type { ItemModalReviewProps };
 export type ItemModalProps = ItemModalReviewProps;
 
 export function ItemModal(props: ItemModalProps) {
-  const { mode: _, ...reviewProps } = props;
-  return <ItemModalReview {...reviewProps} />;
+  return <ItemModalReview {...props} />;
 }

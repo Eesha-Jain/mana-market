@@ -15,9 +15,15 @@ export function getMarketPriceOptionId(option: MarketPriceOption): string {
 export function optionDisplayLabel(option: MarketPriceOption): string {
   if (option.label?.trim()) return option.label.trim();
   if (option.source === 'amazon_retail') return 'Amazon';
+  if (option.source === 'ebay_active') return 'eBay listings';
+  if (option.source === 'ebay_completed') return 'eBay sold';
   if (option.source === 'upc_recorded') return 'UPC recorded low';
   if (option.source === 'upc_offers') return 'UPC catalog average';
   return 'Market price';
+}
+
+export function isEbayMarketSource(source: MarketPriceSource | null | undefined): boolean {
+  return source === 'ebay_active' || source === 'ebay_completed';
 }
 
 export function isUpcMarketSource(source: MarketPriceSource | null | undefined): boolean {
@@ -65,7 +71,9 @@ export function getMarketPriceSourceUrl(
   ) {
     return getUpcCatalogUrl(product);
   }
-  if (source === 'ebay_completed') return product.ebaySearchUrl?.trim() || undefined;
+  if (isEbayMarketSource(source as MarketPriceSource) || isEbayMarketSource(byId?.source)) {
+    return product.ebaySearchUrl?.trim() || undefined;
+  }
   if (source === 'tcgplayer_market') return product.tcgplayerUrl?.trim() || undefined;
   return undefined;
 }
@@ -96,6 +104,14 @@ function findOptionForPreference(
 ): MarketPriceOption | null {
   if (preference === 'amazon') {
     return options.find(o => o.source === 'amazon_retail') ?? null;
+  }
+
+  if (preference === 'ebay') {
+    return (
+      options.find(o => o.source === 'ebay_active') ??
+      options.find(o => o.source === 'ebay_completed') ??
+      null
+    );
   }
 
   if (preference === 'upc') {
@@ -192,9 +208,12 @@ function productFromListingItem(item: ItemListing): Product | null {
     brand: snapshot.brand,
     upc: catalog.upc ?? withCatalog.originalUpc ?? undefined,
     asin: catalog.asin ?? undefined,
-    marketPrice: snapshot.amazonPrice ?? snapshot.upcPrice,
+    marketPrice:
+      snapshot.marketPrice ?? snapshot.amazonPrice ?? snapshot.ebayPrice ?? snapshot.upcPrice,
+    marketPriceSource: snapshot.marketPriceSource,
     marketPriceOptions: snapshot.marketPriceOptions,
     priceRange: snapshot.priceRange,
+    ebaySearchUrl: snapshot.ebaySearchUrl,
     amazonSearchUrl: catalog.asin
       ? `https://www.amazon.com/dp/${catalog.asin}`
       : undefined,

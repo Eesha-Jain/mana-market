@@ -1,4 +1,6 @@
 import type { PricingMode, MarketPricePreference, DefaultPricingDraft } from '../types';
+import type { EbaySellerConfig } from './ebayFileExchange';
+import { DEFAULT_TITLE_TEMPLATE } from './titleTemplate';
 
 export type TextCaseFormat = 'as_detected' | 'lowercase' | 'sentence' | 'title' | 'upper';
 
@@ -80,6 +82,7 @@ export type PhotoCaptureTarget = 'upc' | 'label';
 export type UserSettingKey =
   | 'photoCaptureTarget'
   | 'titleCase'
+  | 'titleTemplate'
   | 'descriptionCase'
   | 'pricingMode'
   | 'percentBelow'
@@ -89,29 +92,50 @@ export type UserSettingKey =
 export interface UserSettings {
   photoCaptureTarget: PhotoCaptureTarget | null;
   titleCase: TextCaseFormat | null;
+  /** Template for prefilled listing titles, e.g. "Magic the Gathering: {item} — {type}". */
+  titleTemplate: string | null;
   descriptionCase: TextCaseFormat | null;
   pricingMode: PricingMode | null;
   percentBelow: number | null;
   marketPricePreference: MarketPricePreference | null;
+  ebayLocation: string | null;
+  ebayPostalCode: string | null;
+  ebayShippingProfile: string | null;
+  ebayReturnProfile: string | null;
+  ebayPaymentProfile: string | null;
 }
 
 /** Empty stored settings — all preferences unset. */
 export const DEFAULT_USER_SETTINGS: UserSettings = {
   photoCaptureTarget: null,
   titleCase: null,
+  titleTemplate: null,
   descriptionCase: null,
   pricingMode: null,
   percentBelow: null,
   marketPricePreference: null,
+  ebayLocation: null,
+  ebayPostalCode: null,
+  ebayShippingProfile: null,
+  ebayReturnProfile: null,
+  ebayPaymentProfile: null,
 };
 
 /** App fallbacks used when a stored setting is null. */
 export const USER_SETTINGS_FALLBACKS = {
   titleCase: 'as_detected' as TextCaseFormat,
+  titleTemplate: DEFAULT_TITLE_TEMPLATE,
   descriptionCase: 'as_detected' as TextCaseFormat,
   pricingMode: 'market' as PricingMode,
   percentBelow: 10,
-  marketPricePreference: 'amazon' as MarketPricePreference,
+  // eBay comps by default: Amazon retail is frequently wrong for sealed MTG.
+  marketPricePreference: 'ebay' as MarketPricePreference,
+  // Values from the last successful eBay File Exchange upload.
+  ebayLocation: 'Bellevue, WA',
+  ebayPostalCode: '98008',
+  ebayShippingProfile: 'shipping',
+  ebayReturnProfile: 'returns',
+  ebayPaymentProfile: 'payment',
 };
 
 export const MARKET_PRICE_PREFERENCE_OPTIONS: {
@@ -120,8 +144,14 @@ export const MARKET_PRICE_PREFERENCE_OPTIONS: {
   description: string;
 }[] = [
   {
+    value: 'ebay',
+    label: 'eBay listings (recommended)',
+    description:
+      'Median asking price of comparable new, fixed-price eBay listings. Tracks the MTG secondary market much more closely than Amazon retail, which often shows a box price for a single pack.',
+  },
+  {
     value: 'amazon',
-    label: 'Amazon (default)',
+    label: 'Amazon retail',
     description: 'Always use the Amazon retail / Buy Box price as market reference when available.',
   },
   {
@@ -134,7 +164,7 @@ export const MARKET_PRICE_PREFERENCE_OPTIONS: {
     value: 'show_all',
     label: 'Show all (pick per item)',
     description:
-      'Show Amazon plus every UPC store offer and choose which one to use on each listing — including for % below market.',
+      'Show eBay comps, Amazon, and every UPC store offer, then choose which one to use on each listing — including for % below market.',
   },
 ];
 
@@ -179,8 +209,9 @@ export function normalizePricingMode(value: unknown): PricingMode | null {
 }
 
 export function normalizeMarketPricePreference(value: unknown): MarketPricePreference | null {
-  if (value === 'amazon' || value === 'upc' || value === 'show_all') return value;
-  if (value === 'ebay') return 'amazon';
+  if (value === 'amazon' || value === 'upc' || value === 'ebay' || value === 'show_all') {
+    return value;
+  }
   return null;
 }
 
@@ -191,9 +222,27 @@ export function normalizePercentBelow(value: unknown): number | null {
   return Math.min(99, Math.max(1, n));
 }
 
+/**
+ * A template with no usable token would blank out every title, so treat it as
+ * unset and fall back to the default.
+ */
+export function normalizeTitleTemplate(value: unknown): string | null {
+  if (typeof value !== 'string') return null;
+  const trimmed = value.trim();
+  if (!trimmed) return null;
+  if (!/\{(brand|set|item|type|quantity)\}/.test(trimmed)) return null;
+  return trimmed.slice(0, 200);
+}
+
 function normalizeTextCaseFormatStored(value: unknown): TextCaseFormat | null {
   if (value == null || value === '') return null;
   return normalizeTextCaseFormat(value);
+}
+
+export function normalizeOptionalText(value: unknown): string | null {
+  if (typeof value !== 'string') return null;
+  const trimmed = value.trim();
+  return trimmed || null;
 }
 
 type LegacyUserSettings = Partial<UserSettings> & {
@@ -224,6 +273,7 @@ function migrateFromConfiguredDefaults(raw: LegacyUserSettings): UserSettings {
     titleCase: configured.titleCase
       ? normalizeTextCaseFormatStored(readStoredField(raw, 'titleCase', 'defaultTitleCase'))
       : null,
+    titleTemplate: configured.titleTemplate ? normalizeTitleTemplate(raw.titleTemplate) : null,
     descriptionCase: configured.descriptionCase
       ? normalizeTextCaseFormatStored(readStoredField(raw, 'descriptionCase', 'defaultDescriptionCase'))
       : null,
@@ -238,6 +288,11 @@ function migrateFromConfiguredDefaults(raw: LegacyUserSettings): UserSettings {
           readStoredField(raw, 'marketPricePreference', 'defaultMarketPricePreference'),
         )
       : null,
+    ebayLocation: normalizeOptionalText(raw.ebayLocation),
+    ebayPostalCode: normalizeOptionalText(raw.ebayPostalCode),
+    ebayShippingProfile: normalizeOptionalText(raw.ebayShippingProfile),
+    ebayReturnProfile: normalizeOptionalText(raw.ebayReturnProfile),
+    ebayPaymentProfile: normalizeOptionalText(raw.ebayPaymentProfile),
   };
 }
 
@@ -250,6 +305,7 @@ export function loadUserSettings(raw: LegacyUserSettings | null | undefined): Us
       readStoredField(raw, 'photoCaptureTarget', 'defaultPhotoCaptureTarget'),
     ),
     titleCase: normalizeTextCaseFormatStored(readStoredField(raw, 'titleCase', 'defaultTitleCase')),
+    titleTemplate: normalizeTitleTemplate(raw.titleTemplate),
     descriptionCase: normalizeTextCaseFormatStored(
       readStoredField(raw, 'descriptionCase', 'defaultDescriptionCase'),
     ),
@@ -258,11 +314,20 @@ export function loadUserSettings(raw: LegacyUserSettings | null | undefined): Us
     marketPricePreference: normalizeMarketPricePreference(
       readStoredField(raw, 'marketPricePreference', 'defaultMarketPricePreference'),
     ),
+    ebayLocation: normalizeOptionalText(raw.ebayLocation),
+    ebayPostalCode: normalizeOptionalText(raw.ebayPostalCode),
+    ebayShippingProfile: normalizeOptionalText(raw.ebayShippingProfile),
+    ebayReturnProfile: normalizeOptionalText(raw.ebayReturnProfile),
+    ebayPaymentProfile: normalizeOptionalText(raw.ebayPaymentProfile),
   };
 }
 
 export function resolveTitleCase(settings: UserSettings): TextCaseFormat {
   return settings.titleCase ?? USER_SETTINGS_FALLBACKS.titleCase;
+}
+
+export function resolveTitleTemplate(settings: UserSettings): string {
+  return settings.titleTemplate ?? USER_SETTINGS_FALLBACKS.titleTemplate;
 }
 
 export function resolveDescriptionCase(settings: UserSettings): TextCaseFormat {
@@ -281,12 +346,25 @@ export function resolveMarketPricePreference(settings: UserSettings): MarketPric
   return settings.marketPricePreference ?? USER_SETTINGS_FALLBACKS.marketPricePreference;
 }
 
+/** Seller fields for the eBay File Exchange export, with app fallbacks. */
+export function resolveEbaySellerConfig(settings: UserSettings): EbaySellerConfig {
+  return {
+    location: settings.ebayLocation ?? USER_SETTINGS_FALLBACKS.ebayLocation,
+    postalCode: settings.ebayPostalCode ?? USER_SETTINGS_FALLBACKS.ebayPostalCode,
+    shippingProfile: settings.ebayShippingProfile ?? USER_SETTINGS_FALLBACKS.ebayShippingProfile,
+    returnProfile: settings.ebayReturnProfile ?? USER_SETTINGS_FALLBACKS.ebayReturnProfile,
+    paymentProfile: settings.ebayPaymentProfile ?? USER_SETTINGS_FALLBACKS.ebayPaymentProfile,
+  };
+}
+
 export function isSettingConfigured(settings: UserSettings, key: UserSettingKey): boolean {
   switch (key) {
     case 'photoCaptureTarget':
       return settings.photoCaptureTarget != null;
     case 'titleCase':
       return settings.titleCase != null;
+    case 'titleTemplate':
+      return settings.titleTemplate != null;
     case 'descriptionCase':
       return settings.descriptionCase != null;
     case 'pricingMode':
@@ -304,6 +382,8 @@ export function settingLabel(key: UserSettingKey): string {
       return 'Photo type';
     case 'titleCase':
       return 'Title capitalization';
+    case 'titleTemplate':
+      return 'Title format';
     case 'descriptionCase':
       return 'Description capitalization';
     case 'pricingMode':

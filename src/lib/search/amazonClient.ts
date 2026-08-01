@@ -35,7 +35,23 @@ interface RainforestResponse {
   search_results?: RainforestProduct[];
 }
 
-async function fetchRainforest(query: string, type: 'product' | 'search'): Promise<RainforestResponse | null> {
+/**
+ * Lookup options shared by every Amazon entry point.
+ * `forceRefresh` bypasses the cache so an explicit "refresh match" returns new
+ * data instead of a replay; background/first-time lookups keep the cache so we
+ * do not burn Rainforest quota on repeat imports of the same product.
+ */
+export interface AmazonLookupOptions {
+  forceRefresh?: boolean;
+}
+
+const RAINFOREST_CACHE_SECONDS = 3600;
+
+async function fetchRainforest(
+  query: string,
+  type: 'product' | 'search',
+  options: AmazonLookupOptions = {},
+): Promise<RainforestResponse | null> {
   const apiKey = serverEnv('RAINFOREST_API_KEY');
   if (!apiKey) return null;
 
@@ -52,9 +68,12 @@ async function fetchRainforest(query: string, type: 'product' | 'search'): Promi
   }
 
   try {
-    const res = await fetch(`https://api.rainforestapi.com/request?${params}`, {
-      next: { revalidate: 3600 },
-    });
+    const res = await fetch(
+      `https://api.rainforestapi.com/request?${params}`,
+      options.forceRefresh
+        ? { cache: 'no-store' }
+        : { next: { revalidate: RAINFOREST_CACHE_SECONDS } },
+    );
     if (!res.ok) return null;
     return (await res.json()) as RainforestResponse;
   } catch {
@@ -141,11 +160,14 @@ const ASIN_RE = /^B0[A-Z0-9]{8}$/i;
  * Search snippets often show a different price than the product page.
  * When we have an ASIN, re-fetch type=product so retailPrice matches the /dp/ link.
  */
-async function hydrateFromProductPage(data: AmazonProductData): Promise<AmazonProductData> {
+export async function hydrateFromProductPage(
+  data: AmazonProductData,
+  options: AmazonLookupOptions = {},
+): Promise<AmazonProductData> {
   const asin = data.asin?.trim();
   if (!asin || !ASIN_RE.test(asin)) return data;
 
-  const byAsin = await fetchRainforest(asin.toUpperCase(), 'product');
+  const byAsin = await fetchRainforest(asin.toUpperCase(), 'product', options);
   if (!byAsin?.product?.title) return data;
 
   const mapped = mapProduct(byAsin.product);
@@ -176,12 +198,16 @@ function amazonProductPageUrl(asin: string | null | undefined, fallbackLink?: st
 }
 
 /** Look up a product on Amazon by ASIN or search term. */
-export async function lookupAmazon(query: string, asin?: string | null): Promise<AmazonProductData | null> {
+export async function lookupAmazon(
+  query: string,
+  asin?: string | null,
+  options: AmazonLookupOptions = {},
+): Promise<AmazonProductData | null> {
   const trimmed = (asin || query).trim();
   if (!trimmed) return null;
 
   if (ASIN_RE.test(trimmed)) {
-    const byAsin = await fetchRainforest(trimmed.toUpperCase(), 'product');
+    const byAsin = await fetchRainforest(trimmed.toUpperCase(), 'product', options);
     if (byAsin?.product?.title) {
       const mapped = mapProduct(byAsin.product);
       return {
@@ -191,7 +217,7 @@ export async function lookupAmazon(query: string, asin?: string | null): Promise
     }
   }
 
-  const search = await fetchRainforest(query.trim(), 'search');
+  const search = await fetchRainforest(query.trim(), 'search', options);
   const first = search?.search_results?.[0] ?? search?.product;
   if (!first?.title) return null;
   const mapped = mapProduct(first);
@@ -199,14 +225,17 @@ export async function lookupAmazon(query: string, asin?: string | null): Promise
     ...mapped,
     searchUrl: amazonProductPageUrl(mapped.asin, mapped.searchUrl) ?? mapped.searchUrl,
   };
-  return hydrateFromProductPage(withUrl);
+  return hydrateFromProductPage(withUrl, options);
 }
 
 /**
  * Try several Amazon queries in order (e.g. UPC, then title) and return the first hit.
  * Deduplicates identical queries so Rainforest is not called twice for the same term.
  */
-export async function lookupAmazonWithQueries(queries: Array<string | null | undefined>): Promise<AmazonProductData | null> {
+export async function lookupAmazonWithQueries(
+  queries: Array<string | null | undefined>,
+  options: AmazonLookupOptions = {},
+): Promise<AmazonProductData | null> {
   const seen = new Set<string>();
   for (const raw of queries) {
     const query = raw?.trim();
@@ -215,17 +244,25 @@ export async function lookupAmazonWithQueries(queries: Array<string | null | und
     if (seen.has(key)) continue;
     seen.add(key);
 
-    const hit = await lookupAmazon(query, null);
+    const hit = await lookupAmazon(query, null, options);
     if (hit?.title) return hit;
   }
   return null;
 }
 
-/** Search Amazon and return multiple candidates for ambiguous UPC/name matches. */
-export async function searchAmazon(query: string, limit = 3): Promise<AmazonProductData[]> {
-  const search = await fetchRainforest(query.trim(), 'search');
+/**
+ * Raw search candidates, mapped but NOT hydrated against their product pages.
+ * Titles are enough to rank matches, so callers can score first and pay for the
+ * extra product-page request only on the candidates they actually keep.
+ */
+export async function searchAmazonCandidates(
+  query: string,
+  limit = 5,
+  options: AmazonLookupOptions = {},
+): Promise<AmazonProductData[]> {
+  const search = await fetchRainforest(query.trim(), 'search', options);
   const results = search?.search_results ?? (search?.product ? [search.product] : []);
-  const mapped = results
+  return results
     .filter(r => r.title)
     .slice(0, limit)
     .map(product => {
@@ -235,15 +272,44 @@ export async function searchAmazon(query: string, limit = 3): Promise<AmazonProd
         searchUrl: amazonProductPageUrl(item.asin, item.searchUrl) ?? item.searchUrl,
       };
     });
+}
 
+/** Try each query in order and return the first one that yields candidates. */
+export async function searchAmazonCandidatesWithQueries(
+  queries: Array<string | null | undefined>,
+  limit = 5,
+  options: AmazonLookupOptions = {},
+): Promise<{ query: string; candidates: AmazonProductData[] } | null> {
+  const seen = new Set<string>();
+  for (const raw of queries) {
+    const query = raw?.trim();
+    if (!query) continue;
+    const key = query.toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+
+    const candidates = await searchAmazonCandidates(query, limit, options);
+    if (candidates.length) return { query, candidates };
+  }
+  return null;
+}
+
+/** Search Amazon and return multiple candidates for ambiguous UPC/name matches. */
+export async function searchAmazon(
+  query: string,
+  limit = 3,
+  options: AmazonLookupOptions = {},
+): Promise<AmazonProductData[]> {
+  const mapped = await searchAmazonCandidates(query, limit, options);
   // Hydrate each ASIN against the product page so candidate prices match /dp/ links.
-  return Promise.all(mapped.map(hydrateFromProductPage));
+  return Promise.all(mapped.map(item => hydrateFromProductPage(item, options)));
 }
 
 /** Search Amazon with fallback queries until at least one candidate is found. */
 export async function searchAmazonWithQueries(
   queries: Array<string | null | undefined>,
   limit = 5,
+  options: AmazonLookupOptions = {},
 ): Promise<AmazonProductData[]> {
   const seen = new Set<string>();
   for (const raw of queries) {
@@ -253,7 +319,7 @@ export async function searchAmazonWithQueries(
     if (seen.has(key)) continue;
     seen.add(key);
 
-    const results = await searchAmazon(query, limit);
+    const results = await searchAmazon(query, limit, options);
     if (results.length) return results;
   }
   return [];

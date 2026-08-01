@@ -34,6 +34,15 @@ export const EBAY_SCOPES = [
   'https://api.ebay.com/oauth/api_scope/sell.account',
 ];
 
+/**
+ * Public scope for the Browse API. Granted via client credentials, so comps
+ * work without the seller connecting their account.
+ */
+export const EBAY_PUBLIC_SCOPE = 'https://api.ebay.com/oauth/api_scope';
+
+/** eBay category for Magic: The Gathering sealed product ("CCG Sealed Packs"). */
+export const EBAY_MTG_CATEGORY_ID = '2552';
+
 export function getEbayAuthBaseUrl(env: EbayEnvironment = getEbayEnvironment()): string {
   return env === 'production'
     ? 'https://auth.ebay.com/oauth2/authorize'

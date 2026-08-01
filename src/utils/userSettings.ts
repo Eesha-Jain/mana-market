@@ -21,6 +21,11 @@ export interface UserSettings {
   pricingMode: PricingMode | null;
   percentBelow: number | null;
   marketPricePreference: MarketPricePreference | null;
+  ebayLocation: string | null;
+  ebayPostalCode: string | null;
+  ebayShippingProfile: string | null;
+  ebayReturnProfile: string | null;
+  ebayPaymentProfile: string | null;
 }
 
 /** Empty stored settings — all preferences unset. */
@@ -31,6 +36,11 @@ export const DEFAULT_USER_SETTINGS: UserSettings = {
   pricingMode: null,
   percentBelow: null,
   marketPricePreference: null,
+  ebayLocation: null,
+  ebayPostalCode: null,
+  ebayShippingProfile: null,
+  ebayReturnProfile: null,
+  ebayPaymentProfile: null,
 };
 
 /** App fallbacks used when a stored setting is null. */
@@ -39,7 +49,13 @@ export const USER_SETTINGS_FALLBACKS = {
   descriptionCase: 'as_detected' as TextCaseFormat,
   pricingMode: 'market' as PricingMode,
   percentBelow: 10,
-  marketPricePreference: 'amazon' as MarketPricePreference,
+  marketPricePreference: 'ebay' as MarketPricePreference,
+  // Values from the last successful eBay File Exchange upload.
+  ebayLocation: 'Bellevue, WA',
+  ebayPostalCode: '98008',
+  ebayShippingProfile: 'shipping',
+  ebayReturnProfile: 'returns',
+  ebayPaymentProfile: 'payment',
 };
 
 export const MARKET_PRICE_PREFERENCE_OPTIONS: {
@@ -107,8 +123,9 @@ export function normalizePricingMode(value: unknown): PricingMode | null {
 }
 
 export function normalizeMarketPricePreference(value: unknown): MarketPricePreference | null {
-  if (value === 'amazon' || value === 'upc' || value === 'show_all') return value;
-  if (value === 'ebay') return 'amazon';
+  if (value === 'amazon' || value === 'upc' || value === 'ebay' || value === 'show_all') {
+    return value;
+  }
   return null;
 }
 
@@ -122,6 +139,12 @@ export function normalizePercentBelow(value: unknown): number | null {
 function normalizeTextCaseFormatStored(value: unknown): TextCaseFormat | null {
   if (value == null || value === '') return null;
   return normalizeTextCaseFormat(value);
+}
+
+export function normalizeOptionalText(value: unknown): string | null {
+  if (typeof value !== 'string') return null;
+  const trimmed = value.trim();
+  return trimmed || null;
 }
 
 type LegacyUserSettings = Partial<UserSettings> & {
@@ -166,6 +189,11 @@ function migrateFromConfiguredDefaults(raw: LegacyUserSettings): UserSettings {
           readStoredField(raw, 'marketPricePreference', 'defaultMarketPricePreference'),
         )
       : null,
+    ebayLocation: normalizeOptionalText(raw.ebayLocation),
+    ebayPostalCode: normalizeOptionalText(raw.ebayPostalCode),
+    ebayShippingProfile: normalizeOptionalText(raw.ebayShippingProfile),
+    ebayReturnProfile: normalizeOptionalText(raw.ebayReturnProfile),
+    ebayPaymentProfile: normalizeOptionalText(raw.ebayPaymentProfile),
   };
 }
 
@@ -186,6 +214,11 @@ export function loadUserSettings(raw: LegacyUserSettings | null | undefined): Us
     marketPricePreference: normalizeMarketPricePreference(
       readStoredField(raw, 'marketPricePreference', 'defaultMarketPricePreference'),
     ),
+    ebayLocation: normalizeOptionalText(raw.ebayLocation),
+    ebayPostalCode: normalizeOptionalText(raw.ebayPostalCode),
+    ebayShippingProfile: normalizeOptionalText(raw.ebayShippingProfile),
+    ebayReturnProfile: normalizeOptionalText(raw.ebayReturnProfile),
+    ebayPaymentProfile: normalizeOptionalText(raw.ebayPaymentProfile),
   };
 }
 

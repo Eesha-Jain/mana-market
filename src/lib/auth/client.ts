@@ -150,8 +150,50 @@ export async function register(
   }
 }
 
+/** Set when the user clicks Sign out so session-loss toasts can be skipped. */
+let intentionalSignOut = false;
+
 export function logout(): void {
-  void getSupabase().auth.signOut();
+  intentionalSignOut = true;
+  void getSupabase().auth.signOut().finally(() => {
+    // Keep the flag briefly so ProtectedRoute can observe it after auth clears.
+    window.setTimeout(() => {
+      intentionalSignOut = false;
+    }, 1500);
+  });
+}
+
+/** Returns true once if the latest sign-out was user-initiated. */
+export function consumeIntentionalSignOut(): boolean {
+  if (!intentionalSignOut) return false;
+  intentionalSignOut = false;
+  return true;
+}
+
+export async function resetPasswordForEmail(email: string): Promise<AuthResult> {
+  try {
+    const supabase = getSupabase();
+    const { error } = await supabase.auth.resetPasswordForEmail(email.trim(), {
+      redirectTo: `${window.location.origin}/reset-password`,
+    });
+    if (error) return { success: false, error: error.message };
+    return { success: true };
+  } catch (err) {
+    const message = err instanceof Error ? err.message : 'Could not send reset email.';
+    return { success: false, error: message };
+  }
+}
+
+export async function updatePassword(password: string): Promise<AuthResult> {
+  try {
+    const supabase = getSupabase();
+    const { error } = await supabase.auth.updateUser({ password });
+    if (error) return { success: false, error: error.message };
+    return { success: true };
+  } catch (err) {
+    const message = err instanceof Error ? err.message : 'Could not update password.';
+    return { success: false, error: message };
+  }
 }
 
 /** Subscribe to auth session changes. Calls onReady once the initial session is resolved. */

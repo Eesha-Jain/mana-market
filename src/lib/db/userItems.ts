@@ -42,6 +42,7 @@ export interface UserItemRow {
   target_platforms: string[];
   original_upc: string | null;
   original_sku: string | null;
+  original_input: string | null;
   user_image_url: string | null;
   photo_url: string | null;
   preferred_image_source: string | null;
@@ -96,6 +97,7 @@ export function rowToUserItem(row: UserItemRow): UserItem {
     targetPlatforms: parseTargetPlatforms(row.target_platforms),
     originalUpc: row.original_upc,
     originalSku: row.original_sku,
+    originalInput: row.original_input ?? null,
     userImageUrl: row.user_image_url,
     photoUrl: row.photo_url,
     preferredImageSource: (row.preferred_image_source as PreferredImageSource) ?? null,
@@ -156,6 +158,7 @@ function userItemToInsertRow(item: UserItem, userId: string): Omit<UserItemRow, 
     target_platforms: item.targetPlatforms,
     original_upc: item.originalUpc,
     original_sku: item.originalSku,
+    original_input: item.originalInput,
     user_image_url: item.userImageUrl,
     photo_url: item.photoUrl,
     preferred_image_source: item.preferredImageSource,
@@ -195,6 +198,7 @@ function userItemToUpdatePayload(item: UserItem) {
     target_platforms: item.targetPlatforms,
     original_upc: item.originalUpc,
     original_sku: item.originalSku,
+    original_input: item.originalInput,
     user_image_url: item.userImageUrl,
     photo_url: item.photoUrl,
     preferred_image_source: item.preferredImageSource,
@@ -323,6 +327,7 @@ export function createDefaultUserItem(
     targetPlatforms: [],
     originalUpc: null,
     originalSku: null,
+    originalInput: null,
     userImageUrl: null,
     photoUrl: null,
     preferredImageSource: null,

@@ -32,6 +32,11 @@ interface ProductReviewFlowProps {
   batchProgress?: { current: number; total: number; remaining?: number };
   onApplyConditionToRemaining?: (condition: ItemCondition) => void;
   batchLabel?: string;
+  /**
+   * Prevent accidental Escape / overlay dismiss (e.g. entry review with stubbed drafts).
+   * When true, also disables overlay click-to-close.
+   */
+  dangerous?: boolean;
 }
 
 export function ProductReviewFlow({
@@ -48,6 +53,7 @@ export function ProductReviewFlow({
   batchProgress,
   onApplyConditionToRemaining,
   batchLabel,
+  dangerous = false,
 }: ProductReviewFlowProps) {
   const skipOrClose = onSkip ?? onClose;
   const [resolvedData, setResolvedData] = useState<ProductReviewData | null>(null);
@@ -61,12 +67,14 @@ export function ProductReviewFlow({
     lastReviewToastRef.current = null;
   }, [data?.searchQuery, data?.variant, data?.photoUrl, data?.originalUpc, data?.originalSku]);
 
+  // Only clear local disambiguation state when a full loading spinner replaces the form
+  // (no data yet). Refresh with existing data keeps the form mounted.
   useEffect(() => {
-    if (!loading) return;
+    if (!loading || data) return;
     setResolvedData(null);
     setShowDisambiguation(false);
     lastReviewToastRef.current = null;
-  }, [loading]);
+  }, [loading, data]);
 
   const activeData = resolvedData ?? data;
 
@@ -91,7 +99,8 @@ export function ProductReviewFlow({
     />
   ) : null;
 
-  if (loading) {
+  // Keep the review form mounted while refreshing an existing entry.
+  if (loading && !activeData) {
     return (
       <>
         {batchBanner}
@@ -100,6 +109,7 @@ export function ProductReviewFlow({
           hideHeader
           hideClose
           bareBody
+          dangerous={dangerous}
           closeOnOverlayClick={false}
           overlayClassName="modal-overlay--entry-review"
           overlayRole="status"
@@ -116,6 +126,7 @@ export function ProductReviewFlow({
               queuedItemCount={queuedItemCount}
               onExitToReview={showExitToReview ? onExitToReview : undefined}
               onCancel={showCancelBatch ? onCancelBatch : undefined}
+              exitLabel="Finish later →"
               cancelLabel={batchProgress ? 'Save remaining & close' : 'Cancel'}
               cancelVariant="ghost"
             />
@@ -142,6 +153,12 @@ export function ProductReviewFlow({
         <AmbiguousModal
           query={activeData.searchQuery}
           results={ambiguousResults}
+          dangerous={dangerous}
+          subtitle={
+            activeData.ambiguousReason
+              ? `${activeData.ambiguousReason} Pick the exact product from ${ambiguousResults.length} candidates.`
+              : undefined
+          }
           onSelect={(product: Product) => {
             setResolvedData(withSelectedProduct(activeData, product));
             setShowDisambiguation(false);
@@ -169,12 +186,14 @@ export function ProductReviewFlow({
         data={activeData}
         matchedProduct={matchedProduct}
         allAmbiguousResults={ambiguousResults}
+        dangerous={dangerous}
         onRequestDisambiguation={
           ambiguousResults?.length
             ? () => setShowDisambiguation(true)
             : undefined
         }
         onRefreshLookup={onRefreshLookup}
+        refreshingLookup={Boolean(loading && activeData)}
         onConfirm={onConfirm}
         onClose={onClose}
         onSkip={batchProgress ? skipOrClose : undefined}

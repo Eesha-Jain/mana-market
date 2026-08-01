@@ -184,6 +184,22 @@ export function isItemDraftReady(item: UserItemWithCatalog): boolean {
   );
 }
 
+/**
+ * Next item the background processor should look up.
+ *
+ * Idle items are included even when they already carry a catalog row: importing
+ * a UPC links whatever catalog row already existed without doing a lookup, so
+ * those items would otherwise keep a stale match forever. Items explicitly
+ * queued by the user are always included, which is how a bad match gets retried.
+ */
+export function findNextLookupCandidate(
+  items: UserItemWithCatalog[],
+  retryIds: ReadonlySet<string> = new Set(),
+): UserItemWithCatalog | undefined {
+  return items.find(i => retryIds.has(i.id) || isItemIdle(i));
+}
+
+/** @deprecated Use findNextLookupCandidate — this skipped items with a catalog row. */
 export function findNextIdleItem(items: UserItemWithCatalog[]): UserItemWithCatalog | undefined {
   return items.find(i => isItemIdle(i) && !i.catalog);
 }
@@ -298,9 +314,12 @@ export function catalogToProduct(
     brand: snapshot.brand,
     upc: catalog.upc ?? item?.originalUpc ?? undefined,
     asin: catalog.asin ?? undefined,
-    marketPrice: snapshot.amazonPrice ?? snapshot.upcPrice,
+    marketPrice:
+      snapshot.marketPrice ?? snapshot.amazonPrice ?? snapshot.ebayPrice ?? snapshot.upcPrice,
+    marketPriceSource: snapshot.marketPriceSource,
     marketPriceOptions: snapshot.marketPriceOptions,
     priceRange: snapshot.priceRange,
+    ebaySearchUrl: snapshot.ebaySearchUrl,
     amazonSearchUrl: catalog.asin
       ? `https://www.amazon.com/dp/${catalog.asin}`
       : `https://www.amazon.com/s?k=${encodeURIComponent(catalog.title)}`,
@@ -326,12 +345,16 @@ export function productToCatalogSnapshot(product: Product): CatalogSnapshot {
     imageUrls: product.imageUrls,
     imageCandidates: product.imageCandidates,
     amazonPrice: product.marketPriceOptions?.find(o => o.source === 'amazon_retail')?.price,
+    ebayPrice: product.marketPriceOptions?.find(o => o.source === 'ebay_active')?.price,
     upcPrice:
       product.marketPriceOptions?.find(o => o.source === 'upc_store')?.price ??
       product.marketPriceOptions?.find(o => o.source === 'upc_offers' || o.source === 'upc_recorded')
         ?.price,
+    marketPrice: product.marketPrice,
+    marketPriceSource: product.marketPriceSource,
     priceRange: product.priceRange,
     brand: product.brand,
+    ebaySearchUrl: product.ebaySearchUrl,
     marketPriceOptions: product.marketPriceOptions,
   };
 }
@@ -341,12 +364,3 @@ export function resolveItemProductType(item: UserItemWithCatalog): string | null
   return item.category ?? item.catalog?.defaultCategory ?? null;
 }
 
-export function inferProductTypeFromText(text: string): string | null {
-  const lower = text.toLowerCase();
-  if (lower.includes('booster box')) return 'Booster Box';
-  if (lower.includes('booster pack')) return 'Booster Pack';
-  if (lower.includes('commander')) return 'Commander Deck';
-  if (lower.includes('bundle')) return 'Bundle';
-  if (lower.includes('sealed')) return 'Sealed Product';
-  return null;
-}

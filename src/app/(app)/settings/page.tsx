@@ -2,7 +2,7 @@
 
 import './page.css';
 
-import { Suspense, useCallback, useEffect, useState } from 'react';
+import { Suspense, useCallback, useEffect, useRef, useState } from 'react';
 import { useSearchParams } from 'next/navigation';
 import { useUserSettings } from '@/contexts/UserSettingsContext';
 import { useToast } from '@/contexts/ToastContext';
@@ -11,13 +11,18 @@ import {
   PHOTO_CAPTURE_TARGET_OPTIONS,
   PRICING_MODE_OPTIONS,
   MARKET_PRICE_PREFERENCE_OPTIONS,
+  USER_SETTINGS_FALLBACKS,
   resolveDescriptionCase,
   resolveMarketPricePreference,
   resolvePercentBelow,
   resolvePricingMode,
   resolveTitleCase,
+  resolveTitleTemplate,
+  normalizeTitleTemplate,
   type PhotoCaptureTarget,
+  type UserSettings,
 } from '@/utils/settings';
+import { TITLE_TEMPLATE_TOKENS, previewTitleTemplate } from '@/utils/titleTemplate';
 import type { MarketPricePreference, MarketplaceConnection, MarketplacePlatform, PricingMode } from '@/types';
 import { MARKETPLACE_LABELS, MARKETPLACE_PLATFORMS } from '@/types';
 import { formatPrice } from '@/utils/search';
@@ -69,6 +74,100 @@ function PricingPreview({
   );
 }
 
+type EbaySellerSettingKey =
+  | 'ebayLocation'
+  | 'ebayPostalCode'
+  | 'ebayShippingProfile'
+  | 'ebayReturnProfile'
+  | 'ebayPaymentProfile';
+
+const EBAY_SELLER_FIELDS: { key: EbaySellerSettingKey; label: string; hint?: string }[] = [
+  { key: 'ebayLocation', label: 'Item location', hint: 'City, State shown on listings' },
+  { key: 'ebayPostalCode', label: 'Postal code' },
+  { key: 'ebayShippingProfile', label: 'Shipping policy name', hint: 'Must match your eBay business policy exactly' },
+  { key: 'ebayReturnProfile', label: 'Return policy name', hint: 'Must match your eBay business policy exactly' },
+  { key: 'ebayPaymentProfile', label: 'Payment policy name', hint: 'Must match your eBay business policy exactly' },
+];
+
+function EbayDefaultsPanel({
+  settings,
+  updateSettings,
+}: {
+  settings: UserSettings;
+  updateSettings: (patch: Partial<UserSettings>) => void;
+}) {
+  const [drafts, setDrafts] = useState<Partial<Record<EbaySellerSettingKey, string>>>({});
+  const debounceTimers = useRef<Partial<Record<EbaySellerSettingKey, ReturnType<typeof setTimeout>>>>({});
+
+  useEffect(() => {
+    const timers = debounceTimers.current;
+    return () => {
+      for (const timer of Object.values(timers)) {
+        if (timer) clearTimeout(timer);
+      }
+    };
+  }, []);
+
+  const commit = (key: EbaySellerSettingKey, value: string) => {
+    updateSettings({ [key]: value.trim() || null });
+    setDrafts(prev => {
+      const next = { ...prev };
+      delete next[key];
+      return next;
+    });
+  };
+
+  const onFieldChange = (key: EbaySellerSettingKey, value: string) => {
+    setDrafts(prev => ({ ...prev, [key]: value }));
+    const existing = debounceTimers.current[key];
+    if (existing) clearTimeout(existing);
+    debounceTimers.current[key] = setTimeout(() => {
+      commit(key, value);
+      delete debounceTimers.current[key];
+    }, 400);
+  };
+
+  return (
+    <section className="settings-panel">
+      <div className="settings-panel-head">
+        <span className="settings-panel-icon" aria-hidden="true">🏷️</span>
+        <div>
+          <h2 className="settings-panel-title">eBay listing defaults</h2>
+          <p className="settings-panel-desc">
+            Used by the eBay File Exchange CSV export: item location and the exact
+            business-policy names from your eBay account.
+          </p>
+        </div>
+      </div>
+
+      <div className="settings-field-grid">
+        {EBAY_SELLER_FIELDS.map(({ key, label, hint }) => (
+          <label key={key} className="settings-field-card">
+            <span className="settings-field-label">{label}</span>
+            <input
+              type="text"
+              className="detail-input settings-field-input"
+              value={drafts[key] ?? settings[key] ?? ''}
+              placeholder={USER_SETTINGS_FALLBACKS[key]}
+              onChange={e => onFieldChange(key, e.target.value)}
+            />
+            {hint && (
+              <div className="settings-field-preview">
+                <span className="settings-preview-text settings-preview-text--muted">{hint}</span>
+              </div>
+            )}
+          </label>
+        ))}
+      </div>
+
+      <p className="settings-footnote">
+        Leave a field blank to use the default shown. Policy names that don&apos;t match your
+        eBay account will make the File Exchange upload fail.
+      </p>
+    </section>
+  );
+}
+
 export default function Page() {
   return (
     <Suspense fallback={<div className="page"><p className="text-muted-sm">Loading settings…</p></div>}>
@@ -78,12 +177,13 @@ export default function Page() {
 }
 
 function SettingsPage() {
-  const { settings, updateSettings } = useUserSettings();
+  const { settings, updateSettings, saveStatus } = useUserSettings();
   const toast = useToast();
   const searchParams = useSearchParams();
   const [connections, setConnections] = useState<MarketplaceConnection[]>([]);
   const [connecting, setConnecting] = useState<MarketplacePlatform | null>(null);
   const [guidedPlatform, setGuidedPlatform] = useState<'tcgplayer' | 'facebook' | null>(null);
+  const [titleTemplateDraft, setTitleTemplateDraft] = useState<string | null>(null);
 
   const loadConnections = useCallback(async () => {
     const token = await getAccessToken();
@@ -138,12 +238,17 @@ function SettingsPage() {
 
   const handleGuidedConfirm = async (input: { sellerUrl?: string; sellerName?: string }) => {
     if (!guidedPlatform) return;
-    const token = await getAccessToken();
-    if (!token) throw new Error('Not signed in');
-    await connectGuidedMarketplaceAction(token, guidedPlatform, input);
-    await loadConnections();
-    toast.success(`Enabled ${MARKETPLACE_LABELS[guidedPlatform]}`);
-    setGuidedPlatform(null);
+    try {
+      const token = await getAccessToken();
+      if (!token) throw new Error('Not signed in');
+      await connectGuidedMarketplaceAction(token, guidedPlatform, input);
+      await loadConnections();
+      toast.success(`Enabled ${MARKETPLACE_LABELS[guidedPlatform]}`);
+      setGuidedPlatform(null);
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : 'Could not enable marketplace');
+      throw err;
+    }
   };
 
   const handleDisconnect = async (platform: MarketplacePlatform) => {
@@ -182,6 +287,7 @@ function SettingsPage() {
   const pricingMode = resolvePricingMode(settings);
   const percentBelow = resolvePercentBelow(settings);
   const marketPricePreference = resolveMarketPricePreference(settings);
+  const titleTemplate = resolveTitleTemplate(settings);
 
   const updateTitleCase = (value: TextCaseFormat) => {
     updateSettings({ titleCase: value });
@@ -189,6 +295,23 @@ function SettingsPage() {
 
   const updateDescriptionCase = (value: TextCaseFormat) => {
     updateSettings({ descriptionCase: value });
+  };
+
+  // Validated on blur, not per keystroke, so a half-typed token is not rejected.
+  const commitTitleTemplate = (value: string) => {
+    if (!value.trim()) {
+      setTitleTemplateDraft(null);
+      updateSettings({ titleTemplate: null });
+      return;
+    }
+    const normalized = normalizeTitleTemplate(value);
+    if (!normalized) {
+      setTitleTemplateDraft(null);
+      toast.error('Keep at least one token, like {item}, so titles are not blank');
+      return;
+    }
+    setTitleTemplateDraft(normalized);
+    updateSettings({ titleTemplate: normalized });
   };
 
   const updatePricingMode = (value: PricingMode) => {
@@ -219,6 +342,16 @@ function SettingsPage() {
             You can still override any field on each listing.
           </p>
         </div>
+        {saveStatus !== 'idle' && (
+          <span
+            className={`settings-save-status settings-save-status--${saveStatus}`}
+            aria-live="polite"
+          >
+            {saveStatus === 'saving' && 'Saving…'}
+            {saveStatus === 'saved' && 'Saved'}
+            {saveStatus === 'error' && 'Save failed'}
+          </span>
+        )}
       </div>
 
       <div className="settings-layout">
@@ -269,8 +402,31 @@ function SettingsPage() {
             </label>
           </div>
 
+          <label className="settings-field-card">
+            <span className="settings-field-label">Title format</span>
+            <input
+              type="text"
+              className="detail-input settings-field-input"
+              value={titleTemplateDraft ?? titleTemplate}
+              placeholder={USER_SETTINGS_FALLBACKS.titleTemplate}
+              onChange={e => setTitleTemplateDraft(e.target.value)}
+              onBlur={e => commitTitleTemplate(e.target.value)}
+            />
+            <p className="settings-field-desc">
+              Tokens: {TITLE_TEMPLATE_TOKENS.join(' ')}. Anything else is kept as typed, and
+              missing tokens drop out with their separators.
+            </p>
+            <div className="settings-field-preview">
+              <span className="settings-preview-label">Preview</span>
+              <span className="settings-preview-text">
+                {previewTitleTemplate(titleTemplateDraft ?? titleTemplate)}
+              </span>
+            </div>
+          </label>
+
           <p className="settings-footnote">
             These defaults apply automatically when you review uploads and photo scans.
+            Prefilled titles stay editable on every listing.
           </p>
         </section>
 
@@ -386,6 +542,8 @@ function SettingsPage() {
             </div>
           </label>
         </section>
+
+        <EbayDefaultsPanel settings={settings} updateSettings={updateSettings} />
 
         <section className="settings-panel">
           <div className="settings-panel-head">

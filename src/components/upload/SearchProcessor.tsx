@@ -7,25 +7,28 @@ import { LOOKUP_STATUS } from '@/types';
 import { useToast } from '@/contexts/ToastContext';
 import { searchProduct } from '@/utils/search';
 import { resolveSearchParams } from '@/utils/search';
-import { findNextIdleItem } from '@/utils/items';
+import { findNextLookupCandidate } from '@/utils/items';
 import { productToCatalogSnapshot } from '@/utils/items';
 import { getAccessToken } from '@/lib/supabase/client';
 import { upsertCatalogForUserItemAction } from '@/lib/inventory/actions';
 
 export function SearchProcessor() {
-  const { items, updateItem } = useInventory();
+  const { items, updateItem, lookupRetryIds, clearLookupRetry } = useInventory();
   const toast = useToast();
   const busy = useRef(false);
   const lastUnavailableToastRef = useRef<string | null>(null);
 
   useEffect(() => {
-    const idle = findNextIdleItem(items);
-    if (!idle || busy.current) return;
+    const next = findNextLookupCandidate(items, lookupRetryIds);
+    if (!next || busy.current) return;
 
+    const isRetry = lookupRetryIds.has(next.id);
     busy.current = true;
-    updateItem(idle.id, { lookupStatus: LOOKUP_STATUS.Searching });
+    updateItem(next.id, { lookupStatus: LOOKUP_STATUS.Searching });
 
-    processItem(idle.id, idle.query, idle.originalUpc, idle.originalSku, idle.catalog).finally(() => {
+    processItem(next.id, next.query, next.originalUpc, next.originalSku, next.catalog).finally(() => {
+      // Clear the marker regardless of outcome so a failing item cannot loop.
+      if (isRetry) clearLookupRetry(next.id);
       setTimeout(() => {
         busy.current = false;
       }, 150);
@@ -43,9 +46,9 @@ export function SearchProcessor() {
         originalSku: originalSku ?? undefined,
       });
 
-      const result = await searchProduct(searchQuery, upc, sku).catch(
-        () => ({ type: 'unavailable' as const, reason: 'network error' }),
-      );
+      const result = await searchProduct(searchQuery, upc, sku, {
+        forceRefresh: isRetry,
+      }).catch(() => ({ type: 'unavailable' as const, reason: 'network error' }));
 
       if (result.type === 'found') {
         const token = await getAccessToken();
@@ -99,8 +102,7 @@ export function SearchProcessor() {
         updateItem(id, { lookupStatus: LOOKUP_STATUS.NotFound });
       }
     }
-  // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [items]);
+  }, [items, lookupRetryIds, updateItem, clearLookupRetry, toast]);
 
   return null;
 }

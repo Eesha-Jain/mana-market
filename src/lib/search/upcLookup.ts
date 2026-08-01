@@ -1,6 +1,7 @@
 import 'server-only';
 
 import { serverEnv } from '@/lib/env/server';
+import { summarizePrices, type PriceSummary } from './priceStats';
 
 interface UpcOffer {
   merchant?: string;
@@ -33,6 +34,8 @@ export interface UpcStoreOffer {
   price: number;
   link?: string;
   updatedAt?: string;
+  condition?: string;
+  availability?: string;
 }
 
 export interface UpcData {
@@ -43,9 +46,29 @@ export interface UpcData {
   upc: string;
   lowestPrice: number | null;
   highestPrice: number | null;
+  /** @deprecated Means are skewed by outliers — use offerSummary.price. */
   avgOfferPrice: number | null;
+  /** Median + range of new-condition offers, after discarding outliers. */
+  offerSummary: PriceSummary | null;
   /** Individual shopping-info rows from UPC Item DB (eBay, Walmart, etc.). */
   storeOffers: UpcStoreOffer[];
+}
+
+/**
+ * UPC Item DB reports condition free-form ("New", "new", "Brand New", "Used").
+ * Blank is treated as new — most shopping-info rows are retail listings.
+ */
+function isNewCondition(condition: string | undefined): boolean {
+  const value = condition?.trim().toLowerCase();
+  if (!value) return true;
+  if (/\bused\b|\brefurb|\bopen\s*box\b|\bpre-?owned\b/.test(value)) return false;
+  return true;
+}
+
+function isPurchasable(availability: string | undefined): boolean {
+  const value = availability?.trim().toLowerCase();
+  if (!value) return true;
+  return !/out\s*of\s*stock|unavailable|discontinued/.test(value);
 }
 
 function parseOfferPrice(raw: string | number | undefined): number | null {
@@ -91,6 +114,8 @@ function normalizeStoreOffer(offer: UpcOffer, index: number): UpcStoreOffer | nu
     price,
     link: offer.link?.trim() || undefined,
     updatedAt,
+    condition: offer.condition?.trim() || undefined,
+    availability: offer.availability?.trim() || undefined,
   };
 }
 
@@ -144,7 +169,7 @@ export async function lookupUPC(upc: string): Promise<UpcData | null> {
     if (!data?.items?.length) return null;
     const item = data.items[0]!;
 
-    const storeOffers = dedupeExactOffers(
+    const allOffers = dedupeExactOffers(
       sortStoreOffers(
         (item.offers || [])
           .map((offer, index) => normalizeStoreOffer(offer, index))
@@ -152,10 +177,13 @@ export async function lookupUPC(upc: string): Promise<UpcData | null> {
       ),
     );
 
-    const prices = storeOffers.map(o => o.price);
-    const avgOfferPrice = prices.length
-      ? Math.round((prices.reduce((a, b) => a + b, 0) / prices.length) * 100) / 100
-      : null;
+    // Used and out-of-stock rows would drag the reference price below retail.
+    const sellable = allOffers.filter(
+      o => isNewCondition(o.condition) && isPurchasable(o.availability),
+    );
+    const storeOffers = sellable.length ? sellable : allOffers;
+
+    const offerSummary = summarizePrices(storeOffers.map(o => o.price));
 
     return {
       title: item.title || null,
@@ -165,7 +193,8 @@ export async function lookupUPC(upc: string): Promise<UpcData | null> {
       upc: item.upc || upc,
       lowestPrice: item.lowest_recorded_price ?? null,
       highestPrice: item.highest_recorded_price ?? null,
-      avgOfferPrice,
+      avgOfferPrice: offerSummary?.price ?? null,
+      offerSummary,
       storeOffers,
     };
   } catch {

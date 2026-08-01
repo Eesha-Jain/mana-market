@@ -7,7 +7,10 @@ import type {
   ReviewListingDefaults,
   EbayCondition,
   PricingMode,
+  WorkflowStatus,
 } from '../types';
+import { workflowAfterReviewConfirm } from './items';
+import { calculateDraftPrice } from './pricing';
 import { searchProduct, resolveSearchParams, isBarcode } from './search';
 import { normalizeCondition } from './csv';
 import { normalizeProductLookup, parseManualLookupInput } from './search';
@@ -27,6 +30,8 @@ export interface EntryReviewDraft {
   source: 'manual' | 'csv';
   originalUpc?: string;
   originalSku?: string;
+  /** Verbatim text the user typed or imported, before lookup parsing. */
+  originalInput: string;
   quantity: number;
   condition: EbayCondition | null;
   description: string;
@@ -39,6 +44,8 @@ export interface ManualEntryInput {
   source?: 'manual' | 'csv';
   originalUpc?: string;
   originalSku?: string;
+  /** Raw text to keep when `query` has already been split into parts. */
+  originalInput?: string;
   quantity?: number;
   condition?: string;
   notes?: string;
@@ -63,6 +70,7 @@ export function buildEntryDraft(input: ManualEntryInput): EntryReviewDraft {
     source: input.source ?? 'manual',
     originalUpc: lookup.originalUpc,
     originalSku: lookup.originalSku,
+    originalInput: input.originalInput?.trim() || input.query.trim(),
     quantity: input.quantity && input.quantity > 0 ? input.quantity : 1,
     condition: input.condition ? normalizeCondition(input.condition) : null,
     description: input.notes?.trim() ?? '',
@@ -94,6 +102,8 @@ export function entryDraftPricingDefaults(draft: EntryReviewDraft): {
 export interface ProductReviewData {
   variant: 'photo' | 'entry';
   searchQuery: string;
+  /** Verbatim text the user typed or imported, before parsing. */
+  originalInput?: string;
   originalUpc?: string;
   originalSku?: string;
   /** Spreadsheet import text merged into the initial description */
@@ -108,6 +118,8 @@ export interface ProductReviewData {
   missingImage?: boolean;
   /** When set, user must pick a product before the review dialog opens. */
   ambiguousResults: Product[] | null;
+  /** Why no candidate was confident enough to auto-accept. */
+  ambiguousReason?: string;
   lookupError?: string;
   scanError?: string;
   initialQuantity: ReviewListingDefaults['quantity'];
@@ -119,6 +131,33 @@ export interface ProductReviewData {
 }
 
 export type ProductReviewConfirmPayload = ListingCreatePayload;
+
+export interface ConfirmedPricing {
+  price: number;
+  workflowStatus: WorkflowStatus;
+}
+
+/**
+ * Turn a confirmed review payload into the price and workflow status to save.
+ *
+ * `payload.price` only holds the manual price, so market and percent-below modes
+ * must be resolved against the product's market price — skipping this is what
+ * saved $0 drafts from the photo path.
+ */
+export function resolveConfirmedPricing(
+  payload: ProductReviewConfirmPayload,
+  leaveAsDraft = false,
+): ConfirmedPricing {
+  const marketPrice = payload.product?.marketPrice ?? null;
+  const price =
+    calculateDraftPrice(marketPrice, {
+      pricingMode: payload.pricingMode,
+      percentBelow: payload.percentBelow,
+      manualPrice: payload.price,
+    }) ?? payload.price;
+
+  return { price, workflowStatus: workflowAfterReviewConfirm(price, leaveAsDraft) };
+}
 
 /** Build initial description from UPC, SKU, and optional import text. */
 export function buildInitialDescription(
@@ -185,21 +224,28 @@ export function needsProductDisambiguation(data: ProductReviewData): boolean {
 
 export async function lookupProductForReview(
   query: string,
-  identifiers: { originalUpc?: string; originalSku?: string } = {},
+  identifiers: {
+    originalUpc?: string;
+    originalSku?: string;
+    /** Bypass the cached Amazon response — set when the user asks to refresh. */
+    forceRefresh?: boolean;
+    packType?: string;
+  } = {},
 ): Promise<{
   matchedProduct: Product | null;
   ambiguousResults: Product[] | null;
+  ambiguousReason?: string;
   lookupError: string;
   imageCandidates: ImageCandidate[] | null;
   missingImage: boolean;
 }> {
-  const { originalUpc, originalSku } = identifiers;
+  const { originalUpc, originalSku, forceRefresh, packType } = identifiers;
   const { query: searchQuery, upc, sku } = resolveSearchParams(query, {
     originalUpc,
     originalSku,
   });
 
-  const result = await searchProduct(searchQuery, upc, sku).catch(
+  const result = await searchProduct(searchQuery, upc, sku, { forceRefresh, packType }).catch(
     () => ({ type: 'unavailable' as const, reason: 'network error' }),
   );
 
@@ -217,6 +263,7 @@ export async function lookupProductForReview(
     return {
       matchedProduct: null,
       ambiguousResults: result.results,
+      ambiguousReason: result.reason,
       lookupError: '',
       imageCandidates: result.imageCandidates ?? null,
       missingImage: result.missingFields?.includes('image') ?? !result.results.some(p => p.imageUrls.length),
@@ -244,21 +291,25 @@ export async function lookupProductForReview(
 
 export async function buildEntryProductReviewData(
   draft: EntryReviewDraft,
+  options: { forceRefresh?: boolean } = {},
 ): Promise<ProductReviewData> {
   const {
     matchedProduct,
     ambiguousResults,
+    ambiguousReason,
     lookupError,
     imageCandidates,
     missingImage,
-  } = await lookupProductForReview(
-    draft.query,
-    { originalUpc: draft.originalUpc, originalSku: draft.originalSku },
-  );
+  } = await lookupProductForReview(draft.query, {
+    originalUpc: draft.originalUpc,
+    originalSku: draft.originalSku,
+    forceRefresh: options.forceRefresh,
+  });
 
   return {
     variant: 'entry',
     searchQuery: draft.query,
+    originalInput: draft.originalInput,
     originalUpc: draft.originalUpc,
     originalSku: draft.originalSku,
     importNotes: draft.description || undefined,
@@ -266,6 +317,7 @@ export async function buildEntryProductReviewData(
     matchedProduct,
     suggestedProduct: matchedProduct,
     ambiguousResults,
+    ambiguousReason,
     imageCandidates,
     missingImage,
     lookupError,
@@ -303,18 +355,22 @@ const REVIEW_DEFAULTS = {
 export async function buildPhotoReviewData(
   file: File,
   photoUrl: string,
-  options: { captureTarget?: PhotoCaptureTarget } = {},
+  options: { captureTarget?: PhotoCaptureTarget; forceRefresh?: boolean } = {},
 ): Promise<ProductReviewData> {
   const captureTarget = options.captureTarget ?? 'label';
 
   if (captureTarget === 'upc') {
-    return buildUpcPhotoReviewData(file, photoUrl);
+    return buildUpcPhotoReviewData(file, photoUrl, options.forceRefresh);
   }
 
-  return buildLabelPhotoReviewData(file, photoUrl);
+  return buildLabelPhotoReviewData(file, photoUrl, options.forceRefresh);
 }
 
-async function buildUpcPhotoReviewData(file: File, photoUrl: string): Promise<ProductReviewData> {
+async function buildUpcPhotoReviewData(
+  file: File,
+  photoUrl: string,
+  forceRefresh = false,
+): Promise<ProductReviewData> {
   try {
     const upcRaw = await extractUpcFromImage(file);
     const upc = isBarcode(upcRaw) ? upcRaw : upcRaw.replace(/\D/g, '');
@@ -336,7 +392,7 @@ async function buildUpcPhotoReviewData(file: File, photoUrl: string): Promise<Pr
       };
     }
 
-    const lookup = await lookupProductForReview(upc, { originalUpc: upc });
+    const lookup = await lookupProductForReview(upc, { originalUpc: upc, forceRefresh });
 
     let scanError = lookup.lookupError;
     if (!lookup.matchedProduct && !lookup.ambiguousResults?.length && !scanError) {
@@ -352,6 +408,7 @@ async function buildUpcPhotoReviewData(file: File, photoUrl: string): Promise<Pr
       matchedProduct: lookup.matchedProduct,
       suggestedProduct: lookup.matchedProduct,
       ambiguousResults: lookup.ambiguousResults,
+      ambiguousReason: lookup.ambiguousReason,
       imageCandidates: lookup.imageCandidates,
       missingImage: lookup.missingImage,
       lookupError: lookup.lookupError,
@@ -378,9 +435,13 @@ async function buildUpcPhotoReviewData(file: File, photoUrl: string): Promise<Pr
   }
 }
 
-async function buildLabelPhotoReviewData(file: File, photoUrl: string): Promise<ProductReviewData> {
+async function buildLabelPhotoReviewData(
+  file: File,
+  photoUrl: string,
+  forceRefresh = false,
+): Promise<ProductReviewData> {
   try {
-    const result = await scanPhotoForProduct(file, photoUrl);
+    const result = await scanPhotoForProduct(file, photoUrl, { forceRefresh });
 
     const initialLines = suggestInitialLineSelection(result.readableLines, result.parse);
     const initialQuery =

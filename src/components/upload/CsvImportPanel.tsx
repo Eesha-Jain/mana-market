@@ -1,6 +1,6 @@
 'use client';
 
-import type { ChangeEvent, DragEvent, RefObject } from 'react';
+import type { ChangeEvent, DragEvent, KeyboardEvent, RefObject } from 'react';
 import {
   getDuplicateMappingWarnings,
   type RawParsedTable,
@@ -17,6 +17,8 @@ export interface CsvPreviewRow {
   condition: string;
   notes: string;
   price: string;
+  /** Readable rendering of the imported row, kept for the item's original input. */
+  originalInput: string;
 }
 
 interface CsvImportPanelProps {
@@ -33,7 +35,10 @@ interface CsvImportPanelProps {
   onCancelMappings: () => void;
   onClearPreview: () => void;
   onReviewCsv: () => void;
+  onImportAsDrafts?: () => void;
+  importingDrafts?: boolean;
   onPasteTextChange: (value: string) => void;
+  onParsePaste?: () => void;
   onDragOver: (e: DragEvent<HTMLDivElement>) => void;
   onDragLeave: () => void;
   onDrop: (e: DragEvent<HTMLDivElement>) => void;
@@ -54,19 +59,36 @@ export function CsvImportPanel({
   onCancelMappings,
   onClearPreview,
   onReviewCsv,
+  onImportAsDrafts,
+  importingDrafts,
   onPasteTextChange,
+  onParsePaste,
   onDragOver,
   onDragLeave,
   onDrop,
   onFileInput,
 }: CsvImportPanelProps) {
+  const busy = entryReviewActive || !!importingDrafts;
+
+  const openFilePicker = () => {
+    if (busy) return;
+    fileInputRef.current?.click();
+  };
+
+  const handleDropzoneKeyDown = (e: KeyboardEvent<HTMLDivElement>) => {
+    if (e.key === 'Enter' || e.key === ' ') {
+      e.preventDefault();
+      openFilePicker();
+    }
+  };
+
   return (
     <div className="tab-content">
       <div className="csv-info">
         <div>
           <p className="tab-hint" style={{ marginBottom: 4 }}>
             Upload a file <strong>or paste directly from Google Sheets</strong>.
-            Each row opens a review dialog before joining the queue.
+            Import as drafts for a fast path, or review each row now.
           </p>
           <p className="tab-hint" style={{ marginBottom: 0 }}>
             Recognized columns: <code>Name</code>, <code>SKU</code>, <code>UPC</code>, <code>Set</code>,
@@ -103,7 +125,7 @@ export function CsvImportPanel({
         <div className="csv-preview">
           <div className="csv-preview-header">
             <span className="csv-preview-count">{csvPreview.length} rows ready to review</span>
-            <button className="btn-ghost btn-sm" onClick={onClearPreview} disabled={entryReviewActive}>
+            <button className="btn-ghost btn-sm" onClick={onClearPreview} disabled={busy}>
               Clear
             </button>
           </div>
@@ -148,28 +170,48 @@ export function CsvImportPanel({
             )}
           </div>
           <div className="tab-actions">
-            <button className="btn-primary" onClick={onReviewCsv} disabled={entryReviewActive}>
-              Review {csvPreview.length} item{csvPreview.length !== 1 ? 's' : ''}
+            {onImportAsDrafts && (
+              <button
+                type="button"
+                className="btn-primary"
+                onClick={onImportAsDrafts}
+                disabled={busy}
+              >
+                {importingDrafts
+                  ? 'Importing…'
+                  : `Import ${csvPreview.length} as draft${csvPreview.length !== 1 ? 's' : ''}`}
+              </button>
+            )}
+            <button type="button" className="btn-secondary" onClick={onReviewCsv} disabled={busy}>
+              Review each now ({csvPreview.length})
             </button>
           </div>
         </div>
       ) : (
         <div className="csv-input-area">
           <div
-            className={`dropzone${isDragging ? ' dropzone--active' : ''}`}
+            className={`dropzone${isDragging ? ' dropzone--active' : ''}${busy ? ' dropzone--disabled' : ''}`}
+            role="button"
+            tabIndex={busy ? -1 : 0}
+            aria-label="Upload CSV or TSV file"
+            aria-disabled={busy || undefined}
             onDragOver={onDragOver}
             onDragLeave={onDragLeave}
             onDrop={onDrop}
-            onClick={() => fileInputRef.current?.click()}
+            onClick={openFilePicker}
+            onKeyDown={handleDropzoneKeyDown}
           >
             <span className="dropzone-icon">📂</span>
             <span className="dropzone-text">Drop your CSV / TSV here, or click to browse</span>
             <span className="dropzone-hint">.csv  .tsv  .txt</span>
             <input
               ref={fileInputRef}
+              id="csv-file-input"
               type="file"
               accept=".csv,.tsv,.txt"
               className="sr-only"
+              aria-label="Choose CSV or TSV file"
+              disabled={busy}
               onChange={onFileInput}
             />
           </div>
@@ -189,10 +231,24 @@ export function CsvImportPanel({
             onChange={e => onPasteTextChange(e.target.value)}
             rows={8}
             spellCheck={false}
+            disabled={busy}
+            aria-label="Paste spreadsheet data"
           />
-          <p className="tab-hint" style={{ marginTop: 6 }}>
-            Paste your spreadsheet data above — the first row must be a header row.
-          </p>
+          <div className="tab-actions" style={{ justifyContent: 'space-between', alignItems: 'center' }}>
+            <p className="tab-hint" style={{ margin: 0 }}>
+              Paste your spreadsheet data above — the first row must be a header row.
+            </p>
+            {onParsePaste && (
+              <button
+                type="button"
+                className="btn-primary"
+                onClick={onParsePaste}
+                disabled={busy || !pasteText.trim()}
+              >
+                Parse paste
+              </button>
+            )}
+          </div>
         </div>
       )}
     </div>

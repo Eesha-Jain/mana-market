@@ -7,11 +7,28 @@ import type {
   Product,
 } from '@/types';
 import {
-  lookupAmazonWithQueries,
-  searchAmazonWithQueries,
+  hydrateFromProductPage,
+  searchAmazonCandidatesWithQueries,
+  type AmazonLookupOptions,
   type AmazonProductData,
 } from '@/lib/search/amazonClient';
 import { lookupUPC, type UpcData } from '@/lib/search/upcLookup';
+import {
+  buildEbaySearchUrl,
+  describeEbayComps,
+  fetchEbayComps,
+  type EbayComps,
+} from '@/lib/search/ebayComps';
+import {
+  AUTO_ACCEPT_SCORE,
+  rankCandidates,
+  type MatchScore,
+} from '@/lib/search/matchScore';
+import {
+  compareProductTypes,
+  inferProductTypeFromText,
+  packQuantityFromTitle,
+} from '@/utils/productType';
 
 function uniqueUrls(urls: (string | null | undefined)[]): string[] {
   const seen = new Set<string>();
@@ -50,11 +67,32 @@ function buildImageCandidates(
   return candidates;
 }
 
+interface EbayCompsContext {
+  comps: EbayComps;
+  expectedQuantity: number | null;
+}
+
 function buildMarketPriceOptions(
   amazonPrice: number | null,
   upcData: UpcData | null,
+  ebay: EbayCompsContext | null = null,
 ): MarketPriceOption[] {
   const options: MarketPriceOption[] = [];
+
+  // eBay comps come first: for sealed MTG they track the secondary market far
+  // more closely than Amazon retail, which is often a third-party box price.
+  if (ebay) {
+    options.push({
+      id: 'ebay_active',
+      source: 'ebay_active',
+      price: ebay.comps.price,
+      priceRange: { low: ebay.comps.low, high: ebay.comps.high },
+      sampleSize: ebay.comps.count,
+      label: 'eBay listings (median)',
+      note: describeEbayComps(ebay.comps, ebay.expectedQuantity),
+      url: ebay.comps.searchUrl,
+    });
+  }
 
   if (amazonPrice != null) {
     options.push({
@@ -77,16 +115,16 @@ function buildMarketPriceOptions(
   }
 
   // Fallback summary when the API returns prices but no per-store rows.
-  if (!(upcData?.storeOffers?.length) && upcData?.avgOfferPrice != null) {
+  if (!(upcData?.storeOffers?.length) && upcData?.offerSummary) {
+    const summary = upcData.offerSummary;
     options.push({
       id: 'upc_offers',
       source: 'upc_offers',
-      price: upcData.avgOfferPrice,
-      priceRange:
-        upcData.lowestPrice != null
-          ? { low: upcData.lowestPrice, high: upcData.highestPrice || upcData.lowestPrice }
-          : undefined,
-      label: 'UPC catalog average',
+      price: summary.price,
+      priceRange: { low: summary.low, high: summary.high },
+      sampleSize: summary.count,
+      label: 'UPC catalog median',
+      note: `${summary.count} offer${summary.count !== 1 ? 's' : ''}`,
     });
   } else if (!(upcData?.storeOffers?.length) && upcData?.lowestPrice != null) {
     options.push({
@@ -112,7 +150,12 @@ function applyPrimaryMarketPrice(product: Product, options: MarketPriceOption[])
     return;
   }
 
-  const primary = options.find(o => o.source === 'amazon_retail') ?? options[0]!;
+  // eBay comps beat Amazon retail for sealed MTG; the client can still override
+  // this per item or via the market-price-source setting.
+  const primary =
+    options.find(o => o.source === 'ebay_active') ??
+    options.find(o => o.source === 'amazon_retail') ??
+    options[0]!;
   product.marketPrice = primary.price;
   product.marketPriceSource = primary.source;
   if (primary.priceRange) product.priceRange = primary.priceRange;
@@ -128,6 +171,7 @@ interface BuildProductInput {
   amazonPrice?: number | null;
   amazonUrl?: string | null;
   upcData?: UpcData | null;
+  ebay?: EbayCompsContext | null;
   query: string;
 }
 
@@ -145,7 +189,11 @@ function resolveAmazonUrl(
 function buildProduct(input: BuildProductInput): Product {
   const displayTitle = input.title?.trim() || input.query;
   const imageUrls = mergeImageUrls(input.imageUrls, input.upcData?.imageUrls);
-  const options = buildMarketPriceOptions(input.amazonPrice ?? null, input.upcData ?? null);
+  const options = buildMarketPriceOptions(
+    input.amazonPrice ?? null,
+    input.upcData ?? null,
+    input.ebay ?? null,
+  );
 
   const product: Product = {
     title: displayTitle,
@@ -156,6 +204,8 @@ function buildProduct(input: BuildProductInput): Product {
     upc: input.upc || input.upcData?.upc || undefined,
     asin: input.asin || undefined,
     amazonSearchUrl: resolveAmazonUrl(input.asin, input.amazonUrl, displayTitle),
+    // Always present so the user can eyeball comps even when the API returned none.
+    ebaySearchUrl: input.ebay?.comps.searchUrl ?? buildEbaySearchUrl(displayTitle),
   };
 
   applyPrimaryMarketPrice(product, options);
@@ -167,6 +217,7 @@ function productFromAmazon(
   upc: string | undefined,
   upcData: UpcData | null,
   searchLabel: string,
+  ebay: EbayCompsContext | null = null,
 ): Product {
   return buildProduct({
     title: amazon.title,
@@ -178,6 +229,7 @@ function productFromAmazon(
     amazonPrice: amazon.retailPrice,
     amazonUrl: amazon.searchUrl,
     upcData,
+    ebay,
     query: searchLabel,
   });
 }
@@ -226,6 +278,19 @@ function titlesDiverge(a: string, b: string): boolean {
   const na = a.toLowerCase().trim();
   const nb = b.toLowerCase().trim();
   if (!na || !nb) return false;
+
+  // Checked before the substring escape below: "Foo Booster Box" contains
+  // "Foo Booster" as a substring but is a completely different product.
+  const conflict = compareProductTypes(
+    inferProductTypeFromText(na),
+    inferProductTypeFromText(nb),
+  );
+  if (conflict === 'unit' || conflict === 'subtype') return true;
+
+  const quantityA = packQuantityFromTitle(na);
+  const quantityB = packQuantityFromTitle(nb);
+  if (quantityA != null && quantityB != null && quantityA !== quantityB) return true;
+
   if (na.includes(nb) || nb.includes(na)) return false;
   const tokensA = na.split(/[\s/\-_,]+/).filter(t => t.length >= 3);
   const tokensB = new Set(nb.split(/[\s/\-_,]+/).filter(t => t.length >= 3));
@@ -257,16 +322,46 @@ import { productToCatalogSnapshot } from '@/utils/items';
 export { productToCatalogSnapshot };
 // Amazon-first enrichment with UPC catalog fallback.
 
+export interface SearchItemOptions {
+  /** Bypass the Amazon response cache — set by an explicit "refresh match". */
+  forceRefresh?: boolean;
+  /** Product type hint from OCR/parse metadata, used to validate the match. */
+  packType?: string;
+}
+
+/**
+ * Comps for the queried product, keyed on what the user asked for rather than on
+ * the matched title — otherwise a wrong Amazon match would also pull the wrong comps.
+ */
+async function resolveEbayComps(
+  compQuery: string,
+  expectedQuantity: number | null,
+  amazonOptions: AmazonLookupOptions,
+): Promise<EbayCompsContext | null> {
+  const comps = await fetchEbayComps(compQuery, {
+    expectedQuantity,
+    forceRefresh: amazonOptions.forceRefresh,
+  });
+  return comps ? { comps, expectedQuantity } : null;
+}
+
 export async function searchItem(
   query: string,
   upc?: string,
   sku?: string,
+  options: SearchItemOptions = {},
 ): Promise<Record<string, unknown>> {
   const title = (query || '').trim();
   const skuTerm = (sku || '').trim();
   const searchLabel = title || skuTerm || upc || '';
+  const amazonOptions: AmazonLookupOptions = { forceRefresh: options.forceRefresh };
 
   const upcData = upc ? await lookupUPC(upc) : null;
+
+  // What the user asked for drives every accuracy check below.
+  const intentText = [title, options.packType, upcData?.title].filter(Boolean).join(' ');
+  const expectedType = options.packType?.trim() || inferProductTypeFromText(intentText);
+  const expectedQuantity = packQuantityFromTitle(intentText);
 
   const amazonQueries = amazonQueryCandidates({
     upc,
@@ -274,10 +369,28 @@ export async function searchItem(
     upcTitle: upcData?.title,
     sku: skuTerm,
   });
-  const amazonData = await lookupAmazonWithQueries(amazonQueries);
 
-  if (amazonData?.title) {
-    const product = productFromAmazon(amazonData, upc, upcData, searchLabel);
+  const compQuery = title || upcData?.title || skuTerm || upc || '';
+  const [search, ebay] = await Promise.all([
+    searchAmazonCandidatesWithQueries(amazonQueries, 5, amazonOptions),
+    resolveEbayComps(compQuery, expectedQuantity, amazonOptions),
+  ]);
+
+  const scoringQuery = title || upcData?.title || searchLabel;
+  const ranked = search
+    ? rankCandidates(search.candidates, scoringQuery, c => c.title, {
+        expectedType,
+        // An exact barcode query hitting Amazon is the strongest signal we get.
+        upcMatches: () => Boolean(upc) && search.query === upc,
+      })
+    : [];
+
+  const best = ranked[0];
+
+  if (best && best.match.score >= AUTO_ACCEPT_SCORE) {
+    // Only the accepted candidate pays for a product-page request.
+    const hydrated = await hydrateFromProductPage(best.candidate, amazonOptions);
+    const product = productFromAmazon(hydrated, upc, upcData, searchLabel, ebay);
 
     if (upcData?.title && titlesDiverge(product.title, upcData.title)) {
       const upcProduct = buildProduct({
@@ -286,19 +399,63 @@ export async function searchItem(
         brand: upcData.brand,
         imageUrls: upcData.imageUrls,
         upc: upcData.upc,
-        amazonPrice: amazonData.retailPrice,
-        amazonUrl: amazonData.searchUrl,
+        amazonPrice: hydrated.retailPrice,
+        amazonUrl: hydrated.searchUrl,
         upcData,
+        ebay,
         query: searchLabel,
       });
       return attachSearchMetadata({
         type: 'ambiguous',
         source: 'amazon+upc',
+        reason: 'The Amazon match and the barcode catalog disagree on the product.',
         results: dedupeProducts([product, upcProduct]),
       });
     }
 
     return attachSearchMetadata({ type: 'found', source: 'amazon', product });
+  }
+
+  // Nothing scored well enough to auto-accept. Offer the plausible candidates so
+  // the user picks, rather than silently pricing against the wrong product.
+  if (ranked.length) {
+    const shortlist = ranked.slice(0, 5);
+    const hydrated = await Promise.all(
+      shortlist.map(entry => hydrateFromProductPage(entry.candidate, amazonOptions)),
+    );
+    const results = hydrated.map(candidate =>
+      productFromAmazon(candidate, upc, upcData, searchLabel, ebay),
+    );
+
+    if (upcData?.title) {
+      results.push(
+        buildProduct({
+          title: upcData.title,
+          description: upcData.description,
+          brand: upcData.brand,
+          imageUrls: upcData.imageUrls,
+          upc: upcData.upc,
+          amazonPrice: null,
+          upcData,
+          ebay,
+          query: searchLabel,
+        }),
+      );
+    }
+
+    const narrowed = skuTerm ? narrowProductsByHint(results, skuTerm) : results;
+    const deduped = dedupeProducts(narrowed);
+
+    if (deduped.length === 1) {
+      return attachSearchMetadata({ type: 'found', source: 'amazon', product: deduped[0]! });
+    }
+
+    return attachSearchMetadata({
+      type: 'ambiguous',
+      source: 'amazon',
+      reason: describeMatchDoubt(best?.match),
+      results: deduped,
+    });
   }
 
   if (upcData?.title) {
@@ -310,28 +467,22 @@ export async function searchItem(
       upc: upcData.upc,
       amazonPrice: null,
       upcData,
+      ebay,
       query: searchLabel,
     });
     return attachSearchMetadata({ type: 'found', source: 'upc', product });
   }
 
-  const amazonCandidates = await searchAmazonWithQueries(amazonQueries, 5);
-  if (amazonCandidates.length > 1) {
-    const results = amazonCandidates.map(candidate =>
-      productFromAmazon(candidate, upc, upcData, searchLabel),
-    );
-    const narrowed = skuTerm ? narrowProductsByHint(results, skuTerm) : results;
-    if (narrowed.length > 1) {
-      return attachSearchMetadata({ type: 'ambiguous', source: 'amazon', results: narrowed });
-    }
-    if (narrowed.length === 1) {
-      return attachSearchMetadata({ type: 'found', source: 'amazon', product: narrowed[0]! });
-    }
-  }
-
-  if (amazonCandidates.length === 1) {
-    const product = productFromAmazon(amazonCandidates[0]!, upc, upcData, searchLabel);
-    return attachSearchMetadata({ type: 'found', source: 'amazon', product });
+  // No product match, but comps alone are still worth showing.
+  if (ebay && searchLabel) {
+    const product = buildProduct({
+      title: searchLabel,
+      amazonPrice: null,
+      upcData,
+      ebay,
+      query: searchLabel,
+    });
+    return attachSearchMetadata({ type: 'found', source: 'ebay', product });
   }
 
   if (!searchLabel) {
@@ -340,4 +491,9 @@ export async function searchItem(
 
   const missingFields = ['image', 'market_price'];
   return { type: 'not_found', query: searchLabel, missingFields };
+}
+
+function describeMatchDoubt(match: MatchScore | undefined): string {
+  if (match?.reasons.length) return match.reasons[0]!;
+  return 'No match was confident enough to pick automatically.';
 }

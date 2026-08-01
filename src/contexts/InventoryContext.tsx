@@ -24,6 +24,7 @@ import {
   updateUserItemAction,
   upsertCatalogForUserItemAction,
 } from '@/lib/inventory/actions';
+import { formatSchemaOrDbError } from '@/utils/schemaError';
 
 type Action =
   | { type: 'SET_ITEMS'; items: UserItemWithCatalog[] }
@@ -61,11 +62,16 @@ interface InventoryContextType {
   /** Persist review fields (+ optional catalog) immediately — used by upload modal. */
   applyReviewToItem: (
     id: string,
-    updates: Partial<UserItem> & { product?: Product },
+    updates: Partial<UserItem> & { product?: Product; clearCatalog?: boolean },
   ) => Promise<UserItemWithCatalog>;
   removeItem: (id: string) => void;
   refreshItems: (workflowStatus?: WorkflowStatus) => Promise<void>;
   getItemsByWorkflow: (status: WorkflowStatus) => UserItemWithCatalog[];
+  /** Ids queued for a forced re-lookup, even if they already have a match. */
+  lookupRetryIds: ReadonlySet<string>;
+  /** Queue an item for a fresh online lookup that ignores its current match. */
+  requestLookupRetry: (id: string | string[]) => void;
+  clearLookupRetry: (id: string) => void;
 }
 
 const InventoryContext = createContext<InventoryContextType | null>(null);
@@ -85,6 +91,7 @@ export function InventoryProvider({ children }: { children: ReactNode }) {
   const itemsRef = useRef(items);
   itemsRef.current = items;
   const syncTimersRef = useRef<Map<string, ReturnType<typeof setTimeout>>>(new Map());
+  const [lookupRetryIds, setLookupRetryIds] = useState<Set<string>>(new Set());
 
   const dispatchItems = useCallback((action: Action) => {
     setItems(prev => {
@@ -109,7 +116,7 @@ export function InventoryProvider({ children }: { children: ReactNode }) {
           dispatchItems({ type: 'SET_ITEMS', items: loaded });
         }
       } catch (err) {
-        toast.error(err instanceof Error ? err.message : 'Failed to load inventory');
+        toast.error(formatSchemaOrDbError(err, 'Failed to load inventory.'));
       } finally {
         setIsLoading(false);
       }
@@ -124,7 +131,9 @@ export function InventoryProvider({ children }: { children: ReactNode }) {
       return;
     }
     void refreshItems();
-  }, [user?.id, dispatchItems, refreshItems]);
+    // Intentionally keyed on user id so a new object identity for the same user
+    // does not refetch the whole inventory.
+  }, [user, dispatchItems, refreshItems]);
 
   useEffect(() => {
     const timers = syncTimersRef.current;
@@ -171,6 +180,7 @@ export function InventoryProvider({ children }: { children: ReactNode }) {
   };
 
   const updateItem = (id: string, updates: Partial<UserItemWithCatalog>) => {
+    const previous = itemsRef.current.find(i => i.id === id);
     dispatchItems({ type: 'UPDATE_ITEM', id, updates });
 
     const existingTimer = syncTimersRef.current.get(id);
@@ -187,7 +197,10 @@ export function InventoryProvider({ children }: { children: ReactNode }) {
           if (!token) return;
           const { catalog: _catalog, ...userItem } = merged;
           void updateUserItemAction(token, userItem).catch(err => {
-            toast.error(err instanceof Error ? err.message : 'Failed to save changes');
+            if (previous) {
+              dispatchItems({ type: 'UPDATE_ITEM', id, updates: previous });
+            }
+            toast.error(formatSchemaOrDbError(err, 'Failed to save changes.'));
           });
         });
       }, 400),
@@ -196,13 +209,13 @@ export function InventoryProvider({ children }: { children: ReactNode }) {
 
   const applyReviewToItem = async (
     id: string,
-    updates: Partial<UserItem> & { product?: Product },
+    updates: Partial<UserItem> & { product?: Product; clearCatalog?: boolean },
   ): Promise<UserItemWithCatalog> => {
     if (!user) throw new Error('Not signed in');
     const token = await getAccessToken();
     if (!token) throw new Error('Not signed in');
 
-    const { product, ...itemUpdates } = updates;
+    const { product, clearCatalog, ...itemUpdates } = updates;
     const existing = itemsRef.current.find(i => i.id === id);
     if (!existing) throw new Error('Item not found');
 
@@ -226,23 +239,67 @@ export function InventoryProvider({ children }: { children: ReactNode }) {
         catalog: next.catalog ?? existing.catalog,
         updatedAt: new Date().toISOString(),
       };
+    } else if (clearCatalog) {
+      next = {
+        ...next,
+        itemId: null,
+        catalog: null,
+      };
     }
 
-    const { catalog: _catalog, ...userItem } = next;
-    await updateUserItemAction(token, userItem);
-    dispatchItems({ type: 'UPDATE_ITEM', id, updates: next });
-    return next;
+    try {
+      const { catalog: _catalog, ...userItem } = next;
+      await updateUserItemAction(token, userItem);
+      dispatchItems({ type: 'UPDATE_ITEM', id, updates: next });
+      return next;
+    } catch (err) {
+      throw new Error(formatSchemaOrDbError(err, 'Failed to save item.'));
+    }
   };
 
   const removeItem = (id: string) => {
+    const previous = itemsRef.current.find(i => i.id === id);
     dispatchItems({ type: 'REMOVE_ITEM', id });
     void getAccessToken().then(token => {
-      if (!token) return;
+      if (!token) {
+        if (previous) dispatchItems({ type: 'ADD_ITEM', item: previous });
+        return;
+      }
       void deleteUserItemAction(token, id).catch(err => {
+        if (previous) dispatchItems({ type: 'ADD_ITEM', item: previous });
         toast.error(err instanceof Error ? err.message : 'Failed to delete item');
       });
     });
   };
+
+  const requestLookupRetry = useCallback(
+    (id: string | string[]) => {
+      const ids = Array.isArray(id) ? id : [id];
+      if (!ids.length) return;
+      setLookupRetryIds(prev => {
+        const next = new Set(prev);
+        for (const value of ids) next.add(value);
+        return next;
+      });
+      for (const value of ids) {
+        dispatchItems({
+          type: 'UPDATE_ITEM',
+          id: value,
+          updates: { lookupStatus: LOOKUP_STATUS.Idle },
+        });
+      }
+    },
+    [dispatchItems],
+  );
+
+  const clearLookupRetry = useCallback((id: string) => {
+    setLookupRetryIds(prev => {
+      if (!prev.has(id)) return prev;
+      const next = new Set(prev);
+      next.delete(id);
+      return next;
+    });
+  }, []);
 
   const getItemsByWorkflow = (status: WorkflowStatus) =>
     items.filter(i => i.workflowStatus === status);
@@ -258,6 +315,9 @@ export function InventoryProvider({ children }: { children: ReactNode }) {
         removeItem,
         refreshItems,
         getItemsByWorkflow,
+        lookupRetryIds,
+        requestLookupRetry,
+        clearLookupRetry,
       }}
     >
       {children}

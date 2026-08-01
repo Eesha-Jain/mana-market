@@ -30,9 +30,9 @@ const COPY: Record<
     title: 'Enable Facebook Marketplace',
     subtitle: 'Facebook has no public listing API for individual sellers. We use a guided flow instead.',
     steps: [
-      'From Manage, select items and choose Facebook as a listing platform.',
+      'From Manage → Ready, select items and choose Facebook (helper).',
       'We open Facebook Marketplace with your title and price pre-filled.',
-      'Complete the listing on Facebook, then mark it live in the app.',
+      'Complete the listing on Facebook, then check “Listed on marketplace?” on the item.',
     ],
     portalUrl: 'https://www.facebook.com/marketplace/create/item',
     portalLabel: 'Open Facebook Marketplace',
@@ -54,6 +54,9 @@ export function GuidedMarketplaceModal({ platform, onClose, onConfirm }: GuidedM
         sellerName: sellerName.trim() || undefined,
       });
       onClose();
+    } catch (err) {
+      // Parent surfaces the toast; keep the modal open so the user can retry.
+      console.error('[GuidedMarketplaceModal]', err);
     } finally {
       setSaving(false);
     }

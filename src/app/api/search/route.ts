@@ -9,6 +9,8 @@ export async function GET(request: Request) {
   const q = url.searchParams.get('q') ?? '';
   const upc = url.searchParams.get('upc') ?? undefined;
   const sku = url.searchParams.get('sku') ?? undefined;
+  const forceRefresh = url.searchParams.get('refresh') === '1';
+  const packType = url.searchParams.get('packType') ?? undefined;
 
   if (!q && !upc && !sku) {
     return Response.json(
@@ -18,7 +20,7 @@ export async function GET(request: Request) {
   }
 
   try {
-    const result = await searchItem(q, upc, sku);
+    const result = await searchItem(q, upc, sku, { forceRefresh, packType });
     return Response.json(result);
   } catch (err) {
     console.error('[search]', err);

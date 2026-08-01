@@ -1,6 +1,7 @@
 import 'server-only';
 
 import {
+  EBAY_PUBLIC_SCOPE,
   EBAY_SCOPES,
   getEbayApiBaseUrl,
   getEbayAuthBaseUrl,
@@ -97,6 +98,50 @@ export async function refreshEbayAccessToken(refreshToken: string): Promise<Ebay
   });
 
   return parseTokenResponse(response);
+}
+
+let appTokenCache: { token: string; expiresAt: number } | null = null;
+
+/**
+ * Application (client-credentials) token for public read APIs like Browse.
+ * Cached in memory until shortly before expiry — eBay rate-limits token minting.
+ * Returns null when eBay credentials are not configured so callers can degrade.
+ */
+export async function getEbayApplicationToken(): Promise<string | null> {
+  if (!getEbayClientId() || !getEbayClientSecret()) return null;
+
+  if (appTokenCache && appTokenCache.expiresAt > Date.now() + 60_000) {
+    return appTokenCache.token;
+  }
+
+  const params = new URLSearchParams({
+    grant_type: 'client_credentials',
+    scope: EBAY_PUBLIC_SCOPE,
+  });
+
+  try {
+    const response = await fetch(getEbayTokenUrl(), {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/x-www-form-urlencoded',
+        Authorization: getBasicAuthHeader(),
+      },
+      body: params.toString(),
+      cache: 'no-store',
+    });
+    if (!response.ok) return null;
+
+    const body = (await response.json()) as EbayTokenResponse;
+    if (!body.access_token) return null;
+
+    appTokenCache = {
+      token: body.access_token,
+      expiresAt: Date.now() + (body.expires_in ?? 7200) * 1000,
+    };
+    return appTokenCache.token;
+  } catch {
+    return null;
+  }
 }
 
 export async function fetchEbayUserIdentity(accessToken: string): Promise<EbayUserIdentity> {

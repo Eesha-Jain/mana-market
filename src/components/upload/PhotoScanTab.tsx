@@ -1,10 +1,10 @@
 'use client';
 
-import { useState, useRef, type ChangeEvent } from 'react';
+import { forwardRef, useImperativeHandle, useState, useRef, type ChangeEvent } from 'react';
 import { useInventory } from '@/contexts/InventoryContext';
 import { useToast } from '@/contexts/ToastContext';
 import { useUserSettings } from '@/contexts/UserSettingsContext';
-import { buildPhotoReviewData } from '@/utils/review';
+import { buildPhotoReviewData, resolveConfirmedPricing } from '@/utils/review';
 import { persistPhotoScanImage } from '@/utils/images';
 import { ProductReviewFlow } from '@/components/review/ProductReviewFlow';
 import { PhotoCaptureTargetSelector } from './PhotoCaptureTargetSelector';
@@ -15,6 +15,10 @@ import {
   describePhotoCaptureTarget,
   type PhotoCaptureTarget,
 } from '@/utils/settings';
+
+export interface PhotoScanTabHandle {
+  hasPendingWork: () => boolean;
+}
 
 interface PendingPhoto {
   id: string;
@@ -62,7 +66,13 @@ function revokePendingPhotos(photos: PendingPhoto[]) {
   }
 }
 
-export function PhotoScanTab() {
+/** Label text read off the photo — the closest equivalent to typed input. */
+function originalInputFromScan(data: ProductReviewData | null): string | null {
+  if (!data) return null;
+  return data.ocrText?.trim() || data.readableLines.join('\n').trim() || null;
+}
+
+export const PhotoScanTab = forwardRef<PhotoScanTabHandle>(function PhotoScanTab(_props, ref) {
   const { addItem } = useInventory();
   const toast = useToast();
   const {
@@ -93,6 +103,9 @@ export function PhotoScanTab() {
   const pendingPhotosRef = useRef(pendingPhotos);
   const bulkIndexRef = useRef(bulkIndex);
   const bulkProcessingRef = useRef(bulkProcessing);
+  const scanningRef = useRef(scanning);
+  const reviewDataRef = useRef(reviewData);
+  const previewUrlRef = useRef(previewUrl);
   const activeBulkQueueRef = useRef<PendingPhoto[]>([]);
   const bulkRunIdRef = useRef(0);
   const singleRunIdRef = useRef(0);
@@ -100,6 +113,18 @@ export function PhotoScanTab() {
   pendingPhotosRef.current = pendingPhotos;
   bulkIndexRef.current = bulkIndex;
   bulkProcessingRef.current = bulkProcessing;
+  scanningRef.current = scanning;
+  reviewDataRef.current = reviewData;
+  previewUrlRef.current = previewUrl;
+
+  useImperativeHandle(ref, () => ({
+    hasPendingWork: () =>
+      bulkProcessingRef.current ||
+      scanningRef.current ||
+      !!reviewDataRef.current ||
+      pendingPhotosRef.current.length > 0 ||
+      !!previewUrlRef.current,
+  }));
 
   const resetSingle = () => {
     singleRunIdRef.current += 1;
@@ -148,7 +173,7 @@ export function PhotoScanTab() {
         ? 'Point at the product label on the front — we will read the text for you to review.'
         : 'Choose what you are photographing above, then take a photo.';
 
-  const queueItem = async (payload: ProductReviewConfirmPayload) => {
+  const queueItem = async (payload: ProductReviewConfirmPayload, leaveAsDraft = false) => {
     let photoUrl = payload.photoUrl;
     let userImageUrl = payload.userImageUrl;
     let preferredImageSource = payload.preferredImageSource;
@@ -162,15 +187,19 @@ export function PhotoScanTab() {
       // Local blob kept for in-app preview when upload is unavailable.
     }
 
-    void addItem(payload.query, 'photo', {
+    const { price, workflowStatus } = resolveConfirmedPricing(payload, leaveAsDraft);
+
+    await addItem(payload.query, 'photo', {
       photoUrl,
+      originalInput: originalInputFromScan(reviewData),
       userImageUrl: userImageUrl ?? null,
       preferredImageSource: preferredImageSource ?? null,
       quantity: payload.quantity,
       condition: payload.condition,
       pricingMode: payload.pricingMode,
       percentBelow: payload.percentBelow,
-      price: payload.price,
+      price,
+      workflowStatus,
       pricingSource: payload.pricingSource ?? 'amazon',
       selectedMarketPriceSource: payload.selectedMarketPriceSource,
       customTitle: payload.customTitle ?? null,
@@ -285,8 +314,17 @@ export function PhotoScanTab() {
     void processBulkPhotoAt(bulkIndexRef.current + 1, activeBulkQueueRef.current);
   };
 
-  const handleConfirmReview = async (payload: ProductReviewConfirmPayload) => {
-    await queueItem(payload);
+  const handleConfirmReview = async (
+    payload: ProductReviewConfirmPayload,
+    leaveAsDraft = false,
+  ) => {
+    try {
+      await queueItem(payload, leaveAsDraft);
+    } catch (err) {
+      // Stay on this photo so the user can retry instead of losing the scan.
+      toast.error(err instanceof Error ? err.message : 'Could not save this item.');
+      return;
+    }
 
     if (bulkProcessingRef.current) {
       setReviewData(null);
@@ -322,7 +360,10 @@ export function PhotoScanTab() {
       setScanning(true);
       void (async () => {
         try {
-          const data = await buildPhotoReviewData(photo.file, photo.previewUrl, { captureTarget });
+          const data = await buildPhotoReviewData(photo.file, photo.previewUrl, {
+            captureTarget,
+            forceRefresh: true,
+          });
           if (runId !== bulkRunIdRef.current) return;
           setReviewData(data);
         } catch (err) {
@@ -361,9 +402,15 @@ export function PhotoScanTab() {
     setScanning(true);
     void (async () => {
       try {
-        const data = await buildPhotoReviewData(file, url, { captureTarget });
+        const data = await buildPhotoReviewData(file, url, {
+          captureTarget,
+          forceRefresh: true,
+        });
         if (runId !== singleRunIdRef.current) return;
         setReviewData(data);
+      } catch (err) {
+        if (runId !== singleRunIdRef.current) return;
+        toast.error(err instanceof Error ? err.message : 'Photo scan failed.');
       } finally {
         if (runId === singleRunIdRef.current) {
           setScanning(false);
@@ -612,10 +659,14 @@ export function PhotoScanTab() {
           loadingMessage="Looking up product…"
           onConfirm={handleConfirmReview}
           onRefreshLookup={refreshCurrentPhotoLookup}
-          onClose={handleCloseReview}
+          onClose={bulkProcessing ? handleCancelBatch : handleCloseReview}
+          onSkip={bulkProcessing ? handleCloseReview : undefined}
+          onExitToReview={bulkProcessing ? handleCancelBatch : undefined}
+          queuedItemCount={bulkProcessing ? Math.max(0, (bulkProgress?.remaining ?? 0) + 1) : 0}
+          batchProgress={bulkProgress}
           batchLabel={photoBatchLabel}
         />
       )}
     </div>
   );
-}
+});

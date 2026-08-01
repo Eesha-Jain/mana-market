@@ -29,13 +29,16 @@ export type PricingMode = 'market' | 'percent_below' | 'manual';
 
 export type PricingSource = 'amazon' | 'upc' | 'ebay' | 'tcgplayer' | 'manual';
 
-export type MarketPricePreference = 'amazon' | 'upc' | 'show_all';
+export type MarketPricePreference = 'amazon' | 'upc' | 'ebay' | 'show_all';
 
 export type MarketPriceSource =
   | 'amazon_retail'
   | 'upc_offers'
   | 'upc_store'
   | 'upc_recorded'
+  /** Median asking price of comparable active eBay listings. */
+  | 'ebay_active'
+  /** eBay sold listings — reserved for Marketplace Insights access. */
   | 'ebay_completed'
   | 'tcgplayer_market'
   | 'manual';
@@ -47,8 +50,12 @@ export interface MarketPriceOption {
   price: number;
   priceRange?: PriceRange;
   soldCount?: number;
+  /** Number of listings/offers behind an aggregated price. */
+  sampleSize?: number;
   /** Display name, e.g. "eBay.com" or "Walmart Marketplace". */
   label?: string;
+  /** Extra context shown under the label, e.g. "12 listings · single pack". */
+  note?: string;
   /** Deep link to the merchant listing / catalog page. */
   url?: string;
   /** ISO timestamp when the offer was last updated, if known. */
@@ -109,8 +116,17 @@ export interface CatalogSnapshot {
   imageCandidates?: ImageCandidate[];
   amazonPrice?: number;
   upcPrice?: number;
+  /** Median asking price of comparable active eBay listings. */
+  ebayPrice?: number;
+  /** The price the lookup actually chose, so it survives a catalog round-trip. */
+  marketPrice?: number;
+  marketPriceSource?: MarketPriceSource;
   priceRange?: PriceRange;
   brand?: string;
+  /** eBay search page for the matched product, for manual verification. */
+  ebaySearchUrl?: string;
+  /** Pack count the match describes, used to detect box-vs-pack mismatches. */
+  packQuantity?: number;
   ambiguousResults?: CatalogSnapshot[];
   marketPriceOptions?: MarketPriceOption[];
 }
@@ -203,6 +219,8 @@ export interface UserItem {
   targetPlatforms: MarketplacePlatform[];
   originalUpc: string | null;
   originalSku: string | null;
+  /** Verbatim text the user typed / imported / OCR'd, before lookup parsing. */
+  originalInput: string | null;
   userImageUrl: string | null;
   photoUrl: string | null;
   preferredImageSource: PreferredImageSource | null;
@@ -215,6 +233,13 @@ export interface UserItem {
 /** User item joined with communal catalog data for display. */
 export interface UserItemWithCatalog extends UserItem {
   catalog: CatalogItem | null;
+}
+
+/** User-defined inventory tag (assignments live in TagsContext). */
+export interface ItemTag {
+  id: string;
+  name: string;
+  color: string | null;
 }
 
 // ── Product enrichment (transient API response) ────────────────────────────

@@ -6,6 +6,7 @@ import { useState, useRef, type DragEvent, type ChangeEvent, type ReactNode } fr
 import { useRouter } from 'next/navigation';
 import { useInventory } from '@/contexts/InventoryContext';
 import { useToast } from '@/contexts/ToastContext';
+import { useUserSettings } from '@/contexts/UserSettingsContext';
 import {
   parseTableRaw,
   applyColumnMappings,
@@ -17,7 +18,7 @@ import {
 } from '@/utils/csv';
 import { getLookupFromRow, parseBulkLine } from '@/utils/search';
 import type { CSVRow } from '@/types';
-import { PhotoScanTab } from '@/components/upload/PhotoScanTab';
+import { PhotoScanTab, type PhotoScanTabHandle } from '@/components/upload/PhotoScanTab';
 import { ProductReviewFlow } from '@/components/review/ProductReviewFlow';
 import { TabBar } from '@/components/ui/TabBar';
 import { ManualEntryPanel } from '@/components/upload/ManualEntryPanel';
@@ -25,6 +26,14 @@ import { CsvImportPanel, type CsvPreviewRow } from '@/components/upload/CsvImpor
 import { UPLOAD_TABS, type UploadTabId } from '@/utils/review';
 import { buildEntryDraft, type EntryReviewDraft } from '@/utils/review';
 import { useEntryReviewQueue } from '@/hooks/useEntryReviewQueue';
+import { resolvePercentBelow, resolvePricingMode } from '@/utils/settings';
+
+function describeCsvRow(row: CSVRow): string {
+  return Object.entries(row)
+    .filter(([, value]) => typeof value === 'string' && value.trim())
+    .map(([key, value]) => `${key}: ${value!.trim()}`)
+    .join(' | ');
+}
 
 function buildPreview(rows: CSVRow[]): CsvPreviewRow[] {
   return rows
@@ -41,6 +50,7 @@ function buildPreview(rows: CSVRow[]): CsvPreviewRow[] {
         condition: r.condition || '',
         notes: r.notes || '',
         price: r.price || '',
+        originalInput: describeCsvRow(r),
       };
     })
     .filter(r => r.query.length > 0);
@@ -50,6 +60,7 @@ function previewRowToDraft(row: CsvPreviewRow): EntryReviewDraft {
   return buildEntryDraft({
     query: row.query,
     source: 'csv',
+    originalInput: row.originalInput || undefined,
     originalUpc: row.upc || undefined,
     originalSku: row.sku || undefined,
     quantity: row.quantity ? parseInt(row.quantity, 10) || 1 : 1,
@@ -63,6 +74,11 @@ export default function Page() {
   const { addItem, applyReviewToItem, removeItem } = useInventory();
   const toast = useToast();
   const router = useRouter();
+  const { settings } = useUserSettings();
+  const draftPricing = {
+    pricingMode: resolvePricingMode(settings),
+    percentBelow: resolvePercentBelow(settings),
+  };
 
   const {
     entryReviewActive,
@@ -75,13 +91,23 @@ export default function Page() {
     remainingCount,
     currentDraft,
     entryIndex,
+    draftImportProgress,
     startEntryReview,
+    importEntriesAsDrafts,
     refreshCurrentEntryLookup,
     handleConfirmEntry,
     handleSkipEntry,
     handleExitSaveRemaining,
     handleCancelQueue,
-  } = useEntryReviewQueue({ addItem, applyReviewToItem, removeItem });
+    handleAbortBootstrapOrCancel,
+    applyConditionToRemaining,
+  } = useEntryReviewQueue({
+    addItem,
+    applyReviewToItem,
+    removeItem,
+    onError: msg => toast.error(msg),
+    draftPricing,
+  });
 
   const [activeTab, setActiveTab] = useState<UploadTabId>('single');
   const [manualInput, setManualInput] = useState('');
@@ -94,6 +120,9 @@ export default function Page() {
   const [columnMappings, setColumnMappings] = useState<Record<string, ColumnMappingChoice>>({});
   const [importSourceLabel, setImportSourceLabel] = useState('');
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const photoTabRef = useRef<PhotoScanTabHandle>(null);
+
+  const importingDrafts = !!draftImportProgress;
 
   const handleReviewSingle = () => {
     const query = manualInput.trim();
@@ -102,16 +131,41 @@ export default function Page() {
     setManualInput('');
   };
 
-  const handleReviewBulk = () => {
+  const bulkDraftsFromText = (): EntryReviewDraft[] => {
     const lines = bulkText.split(/\r?\n/).map(l => l.trim()).filter(Boolean);
-    if (!lines.length) return;
-    startEntryReview(
-      lines.map(line => {
-        const { query, originalUpc, originalSku } = parseBulkLine(line);
-        return buildEntryDraft({ query, originalUpc, originalSku, source: 'manual' });
-      }),
-    );
+    return lines.map(line => {
+      const { query, originalUpc, originalSku } = parseBulkLine(line);
+      return buildEntryDraft({
+        query,
+        originalInput: line,
+        originalUpc,
+        originalSku,
+        source: 'manual',
+      });
+    });
+  };
+
+  const handleReviewBulk = () => {
+    const drafts = bulkDraftsFromText();
+    if (!drafts.length) return;
+    startEntryReview(drafts);
     setBulkText('');
+  };
+
+  const handleImportBulkAsDrafts = async () => {
+    const drafts = bulkDraftsFromText();
+    if (!drafts.length || importingDrafts) return;
+    const { saved, failed } = await importEntriesAsDrafts(drafts);
+    if (saved > 0) {
+      setBulkText('');
+      toast.success(
+        saved === 1 ? 'Imported 1 item as draft.' : `Imported ${saved} items as drafts.`,
+      );
+      if (failed === 0) router.push('/manage');
+    }
+    if (failed > 0) {
+      toast.error(`${failed} of ${drafts.length} items could not be imported.`);
+    }
   };
 
   const applyRows = (rows: CSVRow[], source: string) => {
@@ -200,12 +254,12 @@ export default function Page() {
       setCsvPreview([]);
       setPendingImport(null);
       setColumnMappings({});
-      return;
     }
-    const lines = value.split(/\r?\n/).filter(l => l.trim());
-    if (lines.length >= 2) {
-      handleParsedTable(parseTableRaw(value), 'pasted text');
-    }
+  };
+
+  const handleParsePaste = () => {
+    if (!pasteText.trim()) return;
+    handleParsedTable(parseTableRaw(pasteText), 'pasted text');
   };
 
   const handleReviewCSV = () => {
@@ -214,6 +268,23 @@ export default function Page() {
     setCsvPreview([]);
     setPasteText('');
     toast.success('Creating drafts and opening review…');
+  };
+
+  const handleImportCsvAsDrafts = async () => {
+    if (!csvPreview.length || importingDrafts) return;
+    const drafts = csvPreview.map(previewRowToDraft);
+    const { saved, failed } = await importEntriesAsDrafts(drafts);
+    if (saved > 0) {
+      setCsvPreview([]);
+      setPasteText('');
+      toast.success(
+        saved === 1 ? 'Imported 1 item as draft.' : `Imported ${saved} items as drafts.`,
+      );
+      if (failed === 0) router.push('/manage');
+    }
+    if (failed > 0) {
+      toast.error(`${failed} of ${drafts.length} items could not be imported.`);
+    }
   };
 
   const handleExitBatch = async () => {
@@ -243,7 +314,17 @@ export default function Page() {
   };
 
   const switchTab = (tab: UploadTabId) => {
-    if (entryReviewActive) return;
+    if (entryReviewActive || importingDrafts) return;
+    if (
+      activeTab === 'photo' &&
+      tab !== 'photo' &&
+      photoTabRef.current?.hasPendingWork()
+    ) {
+      const leave = window.confirm(
+        'You have a photo scan in progress. Leave the Photo tab anyway?',
+      );
+      if (!leave) return;
+    }
     setActiveTab(tab);
   };
 
@@ -256,7 +337,7 @@ export default function Page() {
         value={manualInput}
         onChange={setManualInput}
         onSubmit={handleReviewSingle}
-        disabled={entryReviewActive}
+        disabled={entryReviewActive || importingDrafts}
       />
     ),
     bulk: (
@@ -267,6 +348,8 @@ export default function Page() {
         onSubmit={handleReviewBulk}
         lineCount={bulkLineCount}
         disabled={entryReviewActive}
+        onImportAsDrafts={handleImportBulkAsDrafts}
+        importingDrafts={importingDrafts}
       />
     ),
     csv: (
@@ -284,14 +367,17 @@ export default function Page() {
         onCancelMappings={handleCancelColumnMappings}
         onClearPreview={clearPreview}
         onReviewCsv={handleReviewCSV}
+        onImportAsDrafts={handleImportCsvAsDrafts}
+        importingDrafts={importingDrafts}
         onPasteTextChange={handlePasteTextChange}
+        onParsePaste={handleParsePaste}
         onDragOver={e => { e.preventDefault(); setIsDragging(true); }}
         onDragLeave={() => setIsDragging(false)}
         onDrop={handleDrop}
         onFileInput={handleFileInput}
       />
     ),
-    photo: <PhotoScanTab />,
+    photo: <PhotoScanTab ref={photoTabRef} />,
   };
 
   return (
@@ -301,7 +387,7 @@ export default function Page() {
           <h1 className="page-title">Upload Items</h1>
           <p className="page-subtitle">
             Add products by name, SKU, or UPC — paste from a spreadsheet, upload in bulk, or scan with your camera.
-            Items land in Manage as drafts; confirming a price in review marks them reviewed.
+            Prefer Import as drafts for large batches, then finish pricing in Manage.
           </p>
         </div>
         <button type="button" className="btn-secondary" onClick={() => router.push('/manage')}>
@@ -314,10 +400,28 @@ export default function Page() {
           tabs={UPLOAD_TABS}
           active={activeTab}
           onChange={switchTab}
-          disabled={entryReviewActive}
+          disabled={entryReviewActive || importingDrafts}
         />
-        {tabPanels[activeTab]}
+        {UPLOAD_TABS.map(({ id: tabId }) => (
+          <div
+            key={tabId}
+            className={tabId === activeTab ? undefined : 'tab-panel--hidden'}
+            hidden={tabId !== activeTab}
+            aria-hidden={tabId !== activeTab}
+          >
+            {tabPanels[tabId]}
+          </div>
+        ))}
       </div>
+
+      {draftImportProgress && (
+        <div className="draft-import-banner" role="status" aria-live="polite">
+          <div className="spinner" />
+          <span>
+            Importing drafts… {draftImportProgress.done} of {draftImportProgress.total}
+          </span>
+        </div>
+      )}
 
       {(entryReviewActive || entrySavingRemaining) && (
         <ProductReviewFlow
@@ -336,18 +440,26 @@ export default function Page() {
             entrySavingRemaining || entryBootstrapping ? undefined : refreshCurrentEntryLookup
           }
           onClose={
-            entrySavingRemaining || entryBootstrapping
-              ? () => undefined
-              : isBulkReview
-                ? handleExitBatch
-                : handleCancelQueue
+            entryBootstrapping
+              ? handleAbortBootstrapOrCancel
+              : entrySavingRemaining
+                ? () => undefined
+                : isBulkReview
+                  ? handleExitBatch
+                  : handleCancelQueue
           }
+          onCancelBatch={entryBootstrapping ? handleAbortBootstrapOrCancel : undefined}
           onSkip={isBulkReview && !entrySavingRemaining && !entryBootstrapping ? handleSkipEntry : undefined}
-          onCancelBatch={isBulkReview && !entrySavingRemaining && !entryBootstrapping ? handleExitBatch : undefined}
           onExitToReview={isBulkReview && !entrySavingRemaining && !entryBootstrapping ? handleExitBatch : undefined}
           queuedItemCount={isBulkReview ? remainingCount : 0}
           batchProgress={entryBatchProgress}
           batchLabel={entryBatchLabel}
+          onApplyConditionToRemaining={
+            isBulkReview && !entrySavingRemaining && !entryBootstrapping
+              ? applyConditionToRemaining
+              : undefined
+          }
+          dangerous
         />
       )}
     </div>

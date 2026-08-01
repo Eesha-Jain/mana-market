@@ -188,19 +188,30 @@ export function resolveSearchParams(
 
 export type BackendSearchResult =
   | { type: 'found';     source: string; product: Product; missingFields?: string[]; imageCandidates?: ImageCandidate[] }
-  | { type: 'ambiguous'; source: string; results: Product[]; missingFields?: string[]; imageCandidates?: ImageCandidate[] }
+  /** `reason` explains why no candidate was confident enough to auto-accept. */
+  | { type: 'ambiguous'; source: string; results: Product[]; reason?: string; missingFields?: string[]; imageCandidates?: ImageCandidate[] }
   | { type: 'not_found'; query?: string; missingFields?: string[] }
   | { type: 'unavailable'; reason: string };
+
+export interface SearchProductOptions {
+  /** Bypass the server-side Amazon cache so a manual refresh returns new data. */
+  forceRefresh?: boolean;
+  /** Product type hint (from OCR/parse metadata) used to validate the match. */
+  packType?: string;
+}
 
 export async function searchProduct(
   query: string,
   upc?: string,
   sku?: string,
+  options: SearchProductOptions = {},
 ): Promise<BackendSearchResult> {
   const params = new URLSearchParams();
   if (query) params.set('q', query);
   if (upc)   params.set('upc', upc);
   if (sku)   params.set('sku', sku);
+  if (options.forceRefresh) params.set('refresh', '1');
+  if (options.packType) params.set('packType', options.packType);
 
   try {
     const token = await getAccessToken();
@@ -210,6 +221,7 @@ export async function searchProduct(
     const res = await fetchWithTimeout(`/api/search?${params}`, {
       timeoutMs: 15_000,
       headers,
+      ...(options.forceRefresh ? { cache: 'no-store' as RequestCache } : {}),
     });
 
     if (!res.ok) {
@@ -241,6 +253,8 @@ export function getMarketPriceSourceLabel(
     switch (source) {
       case 'amazon_retail':
         return 'Amazon';
+      case 'ebay_active':
+        return 'eBay listings';
       case 'ebay_completed':
         return 'eBay sold avg';
       case 'upc_offers':
@@ -264,6 +278,8 @@ export function getMarketPriceSourceLabel(
   switch (source) {
     case 'amazon_retail':
       return 'Amazon retail price';
+    case 'ebay_active':
+      return 'Median asking price of comparable new eBay listings';
     case 'ebay_completed':
       return 'Based on eBay sold listings';
     case 'upc_offers':

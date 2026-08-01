@@ -9,16 +9,35 @@ interface AmbiguousModalProps {
   results: Product[];
   onSelect: (product: Product) => void;
   onClose: () => void;
+  /** Set when opening on top of another modal so it stacks above it. */
+  overlayClassName?: string;
+  subtitle?: string;
+  /** Block Escape / overlay dismiss (e.g. entry review with stubbed drafts). */
+  dangerous?: boolean;
 }
 
-export function AmbiguousModal({ query, results, onSelect, onClose }: AmbiguousModalProps) {
+export function AmbiguousModal({
+  query,
+  results,
+  onSelect,
+  onClose,
+  overlayClassName,
+  subtitle,
+  dangerous = false,
+}: AmbiguousModalProps) {
   return (
     <Modal
       wide
       title="Multiple matches found"
-      subtitle={`"${query}" matched ${results.length} products — pick the exact product, then review listing details.`}
+      subtitle={
+        subtitle ??
+        `"${query}" matched ${results.length} products — pick the exact product, then review listing details.`
+      }
       onClose={onClose}
+      overlayClassName={overlayClassName}
       bodyClassName="ambiguous-grid"
+      dangerous={dangerous}
+      closeOnOverlayClick={!dangerous}
     >
       {results.map((product, i) => {
         const img = product.imageUrls[0];

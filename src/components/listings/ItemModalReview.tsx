@@ -3,6 +3,7 @@
 import type { EbayCondition, Product } from '@/types';
 import type { ProductReviewConfirmPayload, ProductReviewData } from '@/utils/review';
 import { ProductMatchInsight } from '@/components/review/ProductMatchInsight';
+import { ReviewOriginalInputPanel } from '@/components/inventory/OriginalInputPanel';
 import { SaveDefaultPrompt } from '@/components/ui/SaveDefaultPrompt';
 import { useReviewDraft } from '@/hooks/useReviewDraft';
 import type { BatchProgress } from './ItemModalShell';
@@ -17,13 +18,14 @@ import {
 } from '@/utils/marketPrice';
 
 export interface ItemModalReviewProps {
-  mode: 'review';
   data: ProductReviewData;
   matchedProduct: Product | null;
   allAmbiguousResults?: Product[] | null;
   onRequestDisambiguation?: () => void;
   /** Re-run Amazon / UPC product lookup without closing the review. */
   onRefreshLookup?: () => void;
+  /** True while a refresh is in flight with the form still mounted. */
+  refreshingLookup?: boolean;
   onConfirm: (payload: ProductReviewConfirmPayload, leaveAsDraft?: boolean) => void;
   onClose: () => void;
   /** When set (bulk), secondary Skip uses this instead of onClose. */
@@ -32,6 +34,8 @@ export interface ItemModalReviewProps {
   queuedItemCount?: number;
   batchProgress?: BatchProgress;
   onApplyConditionToRemaining?: (condition: EbayCondition) => void;
+  /** Block Escape / overlay dismiss when closing would discard stubbed drafts. */
+  dangerous?: boolean;
 }
 
 export function ItemModalReview({
@@ -40,6 +44,7 @@ export function ItemModalReview({
   allAmbiguousResults,
   onRequestDisambiguation,
   onRefreshLookup,
+  refreshingLookup = false,
   onConfirm,
   onClose,
   onSkip,
@@ -47,7 +52,8 @@ export function ItemModalReview({
   queuedItemCount = 0,
   batchProgress,
   onApplyConditionToRemaining,
-}: Omit<ItemModalReviewProps, 'mode'>) {
+  dangerous = false,
+}: ItemModalReviewProps) {
   const draft = useReviewDraft({ data, matchedProduct, onConfirm });
 
   const marketSelection = draft.activeProduct
@@ -74,6 +80,13 @@ export function ItemModalReview({
 
   const showExitToReview = queuedItemCount > 0 && onExitToReview;
 
+  // No confident match means the prefilled fields are a guess worth checking.
+  const matchUncertain =
+    !draft.activeProduct ||
+    Boolean(data.ambiguousResults?.length) ||
+    Boolean(data.lookupError) ||
+    Boolean(data.scanError);
+
   return (
     <ItemModalShell
       overlayClassName={draft.isPhoto ? 'modal-overlay--photo-review' : 'modal-overlay--entry-review'}
@@ -83,6 +96,7 @@ export function ItemModalReview({
       batchProgress={batchProgress}
       batchLabel={draft.isPhoto ? 'Photo' : 'Entry'}
       onClose={onClose}
+      dangerous={dangerous}
       imageMissingBanner={
         (data.missingImage || draft.imageSelection.selectedUrls.length === 0) && !data.scanError ? (
           <div className="product-image-missing-banner">
@@ -95,13 +109,26 @@ export function ItemModalReview({
       onImageChange={draft.setImageSelection}
       imageAlt={draft.isPhoto ? 'Product label' : draft.activeProduct?.title ?? 'Product'}
       beforeForm={
-        <PhotoLabelAssignmentPanel
-          data={data}
-          lineAssignments={draft.lineAssignments}
-          onSetLineTarget={draft.setLineTarget}
-          onMoveLine={draft.moveLine}
-          onResetAssignments={draft.resetLabelAssignments}
-        />
+        <>
+          <PhotoLabelAssignmentPanel
+            data={data}
+            lineAssignments={draft.lineAssignments}
+            onSetLineTarget={draft.setLineTarget}
+            onMoveLine={draft.moveLine}
+            onResetAssignments={draft.resetLabelAssignments}
+          />
+          <ReviewOriginalInputPanel
+            source={data.source}
+            rawText={data.originalInput ?? data.ocrText}
+            query={data.searchQuery}
+            upc={data.originalUpc}
+            sku={data.originalSku}
+            notes={data.importNotes}
+            matchedTitle={draft.activeProduct?.title}
+            matchUncertain={matchUncertain}
+            uncertainReason={data.ambiguousReason || data.lookupError || data.scanError}
+          />
+        </>
       }
       titleValue={draft.title}
       onTitleChange={v => {
@@ -111,9 +138,21 @@ export function ItemModalReview({
       titlePlaceholder={draft.detectedTitle || 'Product title…'}
       titleRequired
       titleHint={
-        draft.detectedTitle && draft.title !== draft.detectedTitle ? (
-          <span className="text-muted-sm">Detected: {draft.detectedTitle}</span>
-        ) : undefined
+        <span className="listing-title-hint">
+          {draft.detectedTitle && draft.title !== draft.detectedTitle && (
+            <span className="text-muted-sm">Detected: {draft.detectedTitle}</span>
+          )}
+          {!draft.titleMatchesTemplate && (
+            <button
+              type="button"
+              className="btn-link btn-sm"
+              onClick={draft.reapplyTitleTemplate}
+              title="Rebuild the title from your title format setting"
+            >
+              Reapply template
+            </button>
+          )}
+        </span>
       }
       onTitleFormatted={() => draft.setTitleEditedManually(true)}
       onTitleFormatSelect={draft.setTitleCaseUsed}
@@ -146,6 +185,7 @@ export function ItemModalReview({
                 : undefined
             }
             onRefresh={onRefreshLookup}
+            refreshing={refreshingLookup}
           />
         ) : undefined
       }
@@ -196,6 +236,9 @@ export function ItemModalReview({
             : 'Save as draft'
       }
       onPrimary={() => draft.handleConfirm(false)}
+      primaryBusy={draft.saving}
+      primaryBusyLabel="Saving…"
+      primaryDisabledReason={draft.confirmBlockedReason ?? undefined}
       afterModal={
         draft.pendingDefaultOffers.length > 0 ? (
           <SaveDefaultPrompt

@@ -1,6 +1,6 @@
 'use client';
 
-import type { ReactNode } from 'react';
+import { useEffect, useId, useRef, type ReactNode } from 'react';
 
 interface ModalProps {
   title?: ReactNode;
@@ -24,9 +24,14 @@ interface ModalProps {
   hideClose?: boolean;
   bareBody?: boolean;
   closeOnOverlayClick?: boolean;
+  /** When true, Escape and backdrop click do not close the modal. */
+  dangerous?: boolean;
   overlayRole?: string;
   overlayAriaLive?: 'polite' | 'assertive' | 'off';
 }
+
+const FOCUSABLE =
+  'a[href], button:not([disabled]), textarea:not([disabled]), input:not([disabled]), select:not([disabled]), [tabindex]:not([tabindex="-1"])';
 
 export function Modal({
   title,
@@ -50,9 +55,63 @@ export function Modal({
   hideClose = false,
   bareBody = false,
   closeOnOverlayClick = true,
+  dangerous = false,
   overlayRole,
   overlayAriaLive,
 }: ModalProps) {
+  const titleId = useId();
+  const panelRef = useRef<HTMLDivElement>(null);
+  const previouslyFocused = useRef<HTMLElement | null>(null);
+
+  useEffect(() => {
+    previouslyFocused.current =
+      document.activeElement instanceof HTMLElement ? document.activeElement : null;
+
+    const previousOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+
+    const panel = panelRef.current;
+    const focusables = panel?.querySelectorAll<HTMLElement>(FOCUSABLE);
+    const first = focusables?.[0];
+    (first ?? panel)?.focus();
+
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape' && !dangerous) {
+        event.preventDefault();
+        onClose();
+        return;
+      }
+
+      if (event.key !== 'Tab' || !panel) return;
+      const nodes = Array.from(panel.querySelectorAll<HTMLElement>(FOCUSABLE)).filter(
+        el => !el.hasAttribute('disabled') && el.tabIndex !== -1,
+      );
+      if (!nodes.length) {
+        event.preventDefault();
+        panel.focus();
+        return;
+      }
+      const firstNode = nodes[0]!;
+      const lastNode = nodes[nodes.length - 1]!;
+      if (event.shiftKey && document.activeElement === firstNode) {
+        event.preventDefault();
+        lastNode.focus();
+      } else if (!event.shiftKey && document.activeElement === lastNode) {
+        event.preventDefault();
+        firstNode.focus();
+      }
+    };
+
+    document.addEventListener('keydown', onKeyDown);
+    return () => {
+      document.removeEventListener('keydown', onKeyDown);
+      document.body.style.overflow = previousOverflow;
+      previouslyFocused.current?.focus?.();
+    };
+  }, [dangerous, onClose]);
+
+  const allowOverlayClose = closeOnOverlayClick && !dangerous;
+
   const body = bareBody ? (
     children
   ) : (
@@ -64,24 +123,37 @@ export function Modal({
   return (
     <div
       className={`modal-overlay${overlayClassName ? ` ${overlayClassName}` : ''}`}
-      onClick={closeOnOverlayClick ? onClose : undefined}
-      role={overlayRole}
+      onClick={allowOverlayClose ? onClose : undefined}
+      role={overlayRole ?? 'presentation'}
       aria-live={overlayAriaLive}
     >
       <div
+        ref={panelRef}
         className={`modal${wide ? ' modal--wide' : ''}${compact ? ' modal--compact' : ''}${className ? ` ${className}` : ''}`}
         onClick={e => e.stopPropagation()}
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby={title != null ? titleId : undefined}
+        tabIndex={-1}
       >
         {!hideHeader && (
           <div className={`modal-header${headerClassName ? ` ${headerClassName}` : ''}`}>
             <div className={headerInnerClassName || undefined}>
               {titleExtra ? (
                 <div className="photo-review-title-row">
-                  {title != null && <h2 className="modal-title">{title}</h2>}
+                  {title != null && (
+                    <h2 id={titleId} className="modal-title">
+                      {title}
+                    </h2>
+                  )}
                   {titleExtra}
                 </div>
               ) : (
-                title != null && <h2 className="modal-title">{title}</h2>
+                title != null && (
+                  <h2 id={titleId} className="modal-title">
+                    {title}
+                  </h2>
+                )
               )}
               {subtitle != null && (
                 <p className={`modal-subtitle${subtitleClassName ? ` ${subtitleClassName}` : ''}`}>

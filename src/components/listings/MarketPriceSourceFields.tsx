@@ -23,9 +23,9 @@ interface MarketPriceSourceFieldsProps {
 }
 
 function formatOptionSelectLabel(option: MarketPriceOption): string {
-  const updated = formatOfferUpdatedAt(option.updatedAt);
   const base = `${optionDisplayLabel(option)} — ${formatPrice(option.price)}`;
-  return updated ? `${base} · ${updated}` : base;
+  const detail = option.note ?? formatOfferUpdatedAt(option.updatedAt);
+  return detail ? `${base} · ${detail}` : base;
 }
 
 function SourceLabelLink({
@@ -116,6 +116,7 @@ export function MarketPriceSourceFields({
             {activeOption ? optionDisplayLabel(activeOption) : 'lookup'}
           </SourceLabelLink>
           {active.price != null ? ` · ${formatPrice(active.price)}` : ''}
+          {activeOption?.note ? ` · ${activeOption.note}` : ''}
         </p>
       )}
     </div>

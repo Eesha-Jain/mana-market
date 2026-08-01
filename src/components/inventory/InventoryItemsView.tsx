@@ -2,7 +2,11 @@
 
 import type { UserItemWithCatalog } from '@/types';
 import { InventoryCardGrid } from './InventoryCardGrid';
-import { InventoryTable } from './InventoryTable';
+import {
+  InventoryTable,
+  type InventorySortDir,
+  type InventorySortField,
+} from './InventoryTable';
 import type { InventoryViewMode } from './InventoryViewToggle';
 
 interface InventoryItemsViewProps {
@@ -15,6 +19,9 @@ interface InventoryItemsViewProps {
   onToggleSelectAll?: () => void;
   selectable?: boolean;
   allowRemove?: boolean;
+  sortField?: InventorySortField;
+  sortDir?: InventorySortDir;
+  onSortChange?: (field: InventorySortField) => void;
 }
 
 export function InventoryItemsView({
@@ -27,6 +34,9 @@ export function InventoryItemsView({
   onToggleSelectAll,
   selectable = false,
   allowRemove = true,
+  sortField,
+  sortDir,
+  onSortChange,
 }: InventoryItemsViewProps) {
   if (viewMode === 'cards') {
     return (
@@ -36,6 +46,7 @@ export function InventoryItemsView({
         onRemove={onRemove}
         selectedIds={selectedIds}
         onToggleSelect={onToggleSelect}
+        onToggleSelectAll={onToggleSelectAll}
         selectable={selectable}
         allowRemove={allowRemove}
       />
@@ -52,6 +63,9 @@ export function InventoryItemsView({
       onToggleSelectAll={onToggleSelectAll}
       selectable={selectable}
       allowRemove={allowRemove}
+      sortField={sortField}
+      sortDir={sortDir}
+      onSortChange={onSortChange}
     />
   );
 }

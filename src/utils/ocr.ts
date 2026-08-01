@@ -2,7 +2,7 @@ import type { Product } from '../types';
 import { getAccessToken } from '@/lib/supabase/client';
 import { fetchWithTimeout } from './search';
 import { searchProduct } from './search';
-import { inferProductTypeFromText } from './items';
+import { inferProductTypeFromText } from './productType';
 
 export const UPC_OCR_PROMPT =
   'Read the UPC or EAN barcode from this product packaging image.\n' +
@@ -534,8 +534,13 @@ function productFromParse(parse: PackParseResult, photoUrl?: string): Product {
 export async function scanPhotoForProduct(
   file: File,
   photoUrl?: string,
-  onProgress?: (message: string) => void,
+  options: {
+    onProgress?: (message: string) => void;
+    /** Bypass the cached Amazon response so a manual refresh re-queries. */
+    forceRefresh?: boolean;
+  } = {},
 ): Promise<PhotoScanResult> {
+  const { onProgress, forceRefresh } = options;
   const ocrText = await extractTextFromImage(file, onProgress);
 
   const parse = parsePackFromOcr(ocrText);
@@ -556,7 +561,10 @@ export async function scanPhotoForProduct(
   }
 
   for (const query of searchQueries.slice(0, 8)) {
-    const result = await searchProduct(query);
+    const result = await searchProduct(query, undefined, undefined, {
+      forceRefresh,
+      packType: parse?.packType ?? undefined,
+    });
 
     if (result.type === 'found') {
       const product = enrichProductFromParse(result.product, parse, photoUrl);
@@ -629,7 +637,7 @@ function enrichProductFromParse(
   const descParts = [
     product.description,
     parse.packType && `Type: ${parse.packType}`,
-    parse.cardCount && parse.cardCount,
+    parse.cardCount != null && `Cards: ${parse.cardCount}`,
   ].filter(Boolean);
 
   return {

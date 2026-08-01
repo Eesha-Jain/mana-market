@@ -20,6 +20,8 @@ interface ProductMatchInsightProps {
   upc?: string | null;
   /** Soft message when lookup failed or found nothing (shown in empty state). */
   emptyMessage?: string;
+  /** Warning shown above a match that a refresh could not confirm. */
+  staleWarning?: string;
   onPickDifferent?: () => void;
   onRefresh?: () => void;
   refreshing?: boolean;
@@ -31,6 +33,7 @@ export function ProductMatchInsight({
   marketSourceLabel,
   upc,
   emptyMessage,
+  staleWarning,
   onPickDifferent,
   onRefresh,
   refreshing = false,
@@ -44,6 +47,10 @@ export function ProductMatchInsight({
   const sourceLabel =
     marketSourceLabel ?? (product ? getMarketPriceSourceLabel(product.marketPriceSource) : undefined);
   const displayUpc = product?.upc?.trim() || upc?.trim() || '';
+  // Sample size / unit note from whichever priced option the product settled on.
+  const activeNote = product?.marketPriceOptions?.find(
+    o => o.price === market && o.note,
+  )?.note;
 
   return (
     <div className="product-match-panel">
@@ -88,6 +95,12 @@ export function ProductMatchInsight({
         </>
       ) : (
         <>
+          {staleWarning && (
+            <p className="product-match-stale-warning" role="status">
+              {staleWarning}
+            </p>
+          )}
+
           <p className="product-match-panel-title" title={product.title}>
             {product.title}
           </p>
@@ -131,10 +144,8 @@ export function ProductMatchInsight({
               </span>
             )}
 
-            {product.soldCount != null && product.soldCount > 0 && (
-              <span className="product-match-panel-source">
-                {product.soldCount} recent eBay sold listings
-              </span>
+            {activeNote && (
+              <span className="product-match-panel-source">{activeNote}</span>
             )}
           </div>
 

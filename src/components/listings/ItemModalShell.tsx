@@ -1,6 +1,6 @@
 'use client';
 
-import type { ReactNode } from 'react';
+import { useEffect, type ReactNode } from 'react';
 import type {
   EbayCondition,
   ImageCandidate,
@@ -37,6 +37,8 @@ export interface ItemModalShellProps {
   batchProgress?: BatchProgress;
   batchLabel?: string;
   onClose: () => void;
+  /** Block Escape / overlay dismiss when closing would discard stubbed drafts. */
+  dangerous?: boolean;
 
   imageMissingBanner?: ReactNode;
   imageCandidates: ImageCandidate[];
@@ -105,6 +107,11 @@ export interface ItemModalShellProps {
   onSecondary: () => void;
   primaryLabel?: string;
   onPrimary?: () => void;
+  /** Save in flight — disables the footer so the item cannot be saved twice. */
+  primaryBusy?: boolean;
+  primaryBusyLabel?: string;
+  /** Blocks the primary action; the reason is shown next to the button. */
+  primaryDisabledReason?: string;
   afterModal?: ReactNode;
 }
 
@@ -118,6 +125,7 @@ export function ItemModalShell({
   batchProgress,
   batchLabel = 'Entry',
   onClose,
+  dangerous = false,
   imageMissingBanner,
   imageCandidates,
   imageSelection,
@@ -170,8 +178,22 @@ export function ItemModalShell({
   onSecondary,
   primaryLabel,
   onPrimary,
+  primaryBusy = false,
+  primaryBusyLabel = 'Saving…',
+  primaryDisabledReason,
   afterModal,
 }: ItemModalShellProps) {
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (!(event.metaKey || event.ctrlKey) || event.key !== 'Enter') return;
+      if (primaryBusy || primaryDisabledReason || !onPrimary) return;
+      event.preventDefault();
+      onPrimary();
+    };
+    document.addEventListener('keydown', onKeyDown);
+    return () => document.removeEventListener('keydown', onKeyDown);
+  }, [onPrimary, primaryBusy, primaryDisabledReason]);
+
   const formFields = (
     <div className="item-detail-form">
       <LabeledFieldWithCase
@@ -258,12 +280,12 @@ export function ItemModalShell({
               checked={listedToggle.checked}
               onChange={e => listedToggle.onChange(e.target.checked)}
             />
-            Listed on eBay?
+            Listed on marketplace?
           </span>
           <span className="text-muted-sm">
             {listedToggle.checked
-              ? 'This listing is treated as live on eBay. Uncheck to edit details again.'
-              : 'Check when the item is live on eBay (including if you listed it outside this app).'}
+              ? 'Marked live on the marketplace.'
+              : 'Check after you finish a guided listing (Facebook / TCGplayer) outside the app.'}
           </span>
         </label>
       )}
@@ -316,7 +338,12 @@ export function ItemModalShell({
     <>
       {footerBefore}
       {onDelete && (
-        <button type="button" className="btn-danger btn-ghost" onClick={onDelete}>
+        <button
+          type="button"
+          className="btn-danger-ghost"
+          onClick={onDelete}
+          disabled={primaryBusy}
+        >
           Delete
         </button>
       )}
@@ -326,12 +353,21 @@ export function ItemModalShell({
             {batchLabel} {batchProgress.current} of {batchProgress.total}
           </span>
         )}
-        <button type="button" className="btn-ghost" onClick={onSecondary}>
+        {primaryDisabledReason && !primaryBusy && (
+          <span className="modal-footer-blocker">{primaryDisabledReason}</span>
+        )}
+        <button type="button" className="btn-ghost" onClick={onSecondary} disabled={primaryBusy}>
           {secondaryLabel}
         </button>
         {primaryLabel && onPrimary && (
-          <button type="button" className="btn-primary" onClick={onPrimary}>
-            {primaryLabel}
+          <button
+            type="button"
+            className="btn-primary"
+            onClick={onPrimary}
+            disabled={primaryBusy || Boolean(primaryDisabledReason)}
+            aria-busy={primaryBusy || undefined}
+          >
+            {primaryBusy ? primaryBusyLabel : primaryLabel}
           </button>
         )}
       </div>
@@ -366,6 +402,8 @@ export function ItemModalShell({
       footerAfter={footerAfter}
       afterPanel={afterModal}
       onClose={onClose}
+      dangerous={dangerous}
+      closeOnOverlayClick={!dangerous}
     >
       {bodyContent}
     </Modal>

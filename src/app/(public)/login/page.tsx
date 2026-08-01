@@ -1,8 +1,8 @@
 'use client';
 
-import { useState, useEffect, type FormEvent } from 'react';
+import { Suspense, useState, useEffect, type FormEvent } from 'react';
 import Link from 'next/link';
-import { useRouter } from 'next/navigation';
+import { useRouter, useSearchParams } from 'next/navigation';
 import { login } from '@/lib/auth/client';
 import { useToast } from '@/contexts/ToastContext';
 import { useAuth } from '@/contexts/AuthContext';
@@ -13,13 +13,36 @@ import { BrandWordmark } from '@/components/ui/BrandWordmark';
 const SUPABASE_SETUP_MSG =
   'Supabase is not configured. Add NEXT_PUBLIC_SUPABASE_URL and NEXT_PUBLIC_SUPABASE_ANON_KEY to .env.local, then restart the dev server.';
 
+/** Relative same-origin path only — reject protocol-relative and absolute URLs. */
+function safeNextPath(next: string | null): string {
+  if (!next || !next.startsWith('/') || next.startsWith('//')) return '/manage';
+  return next;
+}
+
 export default function Page() {
+  return (
+    <Suspense
+      fallback={
+        <div className="auth-page">
+          <div className="loading-full" style={{ minHeight: '40vh' }}>
+            <div className="spinner" />
+          </div>
+        </div>
+      }
+    >
+      <LoginForm />
+    </Suspense>
+  );
+}
+
+function LoginForm() {
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [loading, setLoading] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
   const toast = useToast();
   const router = useRouter();
+  const searchParams = useSearchParams();
   const { refreshSession, setAuthUser } = useAuth();
 
   useEffect(() => {
@@ -69,7 +92,7 @@ export default function Page() {
       }
 
       toast.success('Signed in');
-      router.push('/manage');
+      router.push(safeNextPath(searchParams.get('next')));
     } catch (err) {
       console.error('[login]', err);
       toast.error(err instanceof Error ? err.message : 'Sign in failed. Please try again.');
@@ -119,6 +142,11 @@ export default function Page() {
               onChange={e => setPassword(e.target.value)}
               required
             />
+            <div className="auth-forgot-row">
+              <Link href="/forgot-password" className="auth-forgot-link">
+                Forgot password?
+              </Link>
+            </div>
           </div>
 
           <button type="submit" className="btn-primary btn-full" disabled={loading}>
@@ -127,7 +155,7 @@ export default function Page() {
         </form>
 
         <p className="auth-footer">
-          Don't have an account?{' '}
+          Don&apos;t have an account?{' '}
           <Link href="/register">Create one</Link>
         </p>
       </div>
