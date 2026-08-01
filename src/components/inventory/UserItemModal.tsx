@@ -9,7 +9,7 @@ import type {
   Product,
   UserItemWithCatalog,
 } from '@/types';
-import { LOOKUP_STATUS, MARKETPLACE_LABELS } from '@/types';
+import { LOOKUP_STATUS, MARKETPLACE_LABELS, WORKFLOW_STATUS } from '@/types';
 import type { ProductImageSelection } from '@/components/review/ProductImagePicker';
 import { ItemModalShell } from '@/components/listings/ItemModalShell';
 import { ProductMatchInsight } from '@/components/review/ProductMatchInsight';
@@ -37,6 +37,7 @@ import {
   getItemSelectedImageUrls,
   getItemTitle,
   getItemUpc,
+  hasConfirmedListingPrice,
   patchItemListingDescription,
 } from '@/utils/items';
 import { formatSchemaOrDbError } from '@/utils/schemaError';
@@ -480,16 +481,23 @@ export function UserItemModal({
     onSaveAsDraft(buildUpdates());
   };
 
+  const matchUncertain = !product || matchStale || Boolean(ambiguousOptions?.length);
+  const primaryLabel =
+    item.workflowStatus === WORKFLOW_STATUS.Draft && hasConfirmedListingPrice(finalPrice)
+      ? 'Save & mark Reviewed'
+      : 'Save changes';
+
   return (
     <>
     <ItemModalShell
       overlayClassName="modal-overlay--entry-review"
       modalClassName="photo-review-modal item-edit-modal"
+      layout="split"
       title="Edit item"
       subtitle={
         readOnly
-          ? 'This item is queued for export. Use Edit to move it back to Reviewed.'
-          : 'Update listing details, pricing, and image before saving.'
+          ? 'Queued for export. Edit to move back to Reviewed.'
+          : 'Update listing details, match, and price.'
       }
       batchProgress={
         navigation && navigation.total > 1
@@ -530,24 +538,21 @@ export function UserItemModal({
               Edit (move to Reviewed)
             </button>
           ) : null}
-          {!readOnly ? (
-            <button
-              type="button"
-              className="btn-secondary btn-sm item-edit-refresh-btn"
-              onClick={() => void handleRefreshLookup()}
-              disabled={refreshing}
-            >
-              {refreshing ? 'Looking up…' : 'Refresh match'}
-            </button>
-          ) : null}
         </div>
       }
       onClose={requestClose}
       readOnly={readOnly}
+      beforeBody={
+        readOnly && onUnlockEdit ? (
+          <div className="item-ready-banner" role="status">
+            Queued for export — Edit to change
+          </div>
+        ) : undefined
+      }
       imageMissingBanner={
         imageSelection.selectedUrls.length === 0 ? (
           <div className="product-image-missing-banner">
-            No image selected — pick one or more below or upload your own.
+            No image selected — click images below or upload your own.
           </div>
         ) : undefined
       }
@@ -555,11 +560,27 @@ export function UserItemModal({
       imageSelection={imageSelection}
       onImageChange={setImageSelection}
       imageAlt={title || 'Product'}
-      beforeForm={<OriginalInputPanel item={item} />}
+      beforeForm={
+        <OriginalInputPanel
+          item={item}
+          defaultOpen={matchUncertain}
+          warning={
+            matchUncertain
+              ? lookupMessage ??
+                (matchStale
+                  ? 'The last refresh could not confirm this match — compare against your input.'
+                  : !product
+                    ? 'No online match — compare against your input before saving.'
+                    : 'Multiple matches available — compare against your input before saving.')
+              : undefined
+          }
+        />
+      }
       afterForm={<TagPicker userItemId={item.id} readOnly={readOnly} />}
       titleValue={title}
       onTitleChange={setTitle}
       titlePlaceholder={detectedTitle || 'Product title…'}
+      titleRequired
       titleHint={
         detectedTitle && title !== detectedTitle ? (
           <span className="text-muted-sm">Detected: {detectedTitle}</span>
@@ -605,6 +626,9 @@ export function UserItemModal({
       onPricingModeChange={setPricingMode}
       onPercentBelowChange={setPercentBelow}
       onManualPriceChange={setManualPrice}
+      matchStatusLabel={
+        matchStale ? 'Unconfirmed' : product ? 'Matched' : 'No match'
+      }
       listedToggle={
         listedToggle
           ? {
@@ -623,7 +647,7 @@ export function UserItemModal({
       }
       secondaryLabel={readOnly ? 'Close' : 'Cancel'}
       onSecondary={requestClose}
-      primaryLabel={readOnly ? undefined : 'Save'}
+      primaryLabel={readOnly ? undefined : primaryLabel}
       onPrimary={readOnly ? undefined : handleSave}
       primaryDisabledReason={readOnly ? undefined : saveBlockedReason}
     />

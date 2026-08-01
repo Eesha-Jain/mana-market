@@ -1,5 +1,33 @@
--- Sync columns the app already expects + item tags.
--- Safe to re-run (IF NOT EXISTS / IF EXISTS guards).
+-- Sync columns the app already expects + item tags + marketplace public view.
+-- Safe to re-run (IF NOT EXISTS / IF EXISTS / CREATE OR REPLACE guards).
+-- Does NOT drop tables or delete inventory data.
+
+-- ─── Marketplace connections public view (no OAuth secrets) ──────────────────
+-- Fixes: Could not find the table 'public.marketplace_connections_public'
+create or replace view public.marketplace_connections_public
+with (security_invoker = true) as
+  select
+    id,
+    user_id,
+    platform,
+    token_expires_at,
+    account_label,
+    scopes,
+    is_healthy,
+    metadata,
+    connected_at,
+    updated_at
+  from public.marketplace_connections;
+
+grant select on public.marketplace_connections_public to authenticated;
+
+-- Token read/write stays server-only; users may only delete their own row.
+drop policy if exists "Users can manage own marketplace connections" on public.marketplace_connections;
+drop policy if exists "Users can delete own marketplace connections" on public.marketplace_connections;
+
+create policy "Users can delete own marketplace connections"
+  on public.marketplace_connections for delete
+  using (auth.uid() = user_id);
 
 -- ─── user_settings columns ───────────────────────────────────────────────────
 alter table public.user_settings

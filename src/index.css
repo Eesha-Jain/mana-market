@@ -581,6 +581,18 @@ code {
   gap: 8px;
 }
 
+.tab-btn-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  opacity: 0.85;
+}
+
+.tab-btn.active .tab-btn-icon {
+  opacity: 1;
+}
+
 .tab-btn:hover {
   color: var(--text);
 }
@@ -1578,6 +1590,140 @@ code {
   margin-bottom: 10px;
 }
 
+.item-detail-form-column {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  min-width: 0;
+}
+
+.item-detail-section {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 14px 16px;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--border);
+  background: var(--surface-2, var(--surface-3));
+}
+
+.item-detail-section .item-detail-section-title {
+  margin-bottom: 0;
+}
+
+.item-detail-section--match {
+  background: color-mix(in srgb, var(--surface-2, var(--surface-3)) 85%, var(--gold) 8%);
+}
+
+.item-modal-header-extra {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px 12px;
+}
+
+.item-price-summary {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: stretch;
+  gap: 0;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--surface-3);
+  overflow: hidden;
+}
+
+.item-price-summary-item {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  padding: 6px 10px;
+  min-width: 4.5rem;
+  border-right: 1px solid var(--border);
+}
+
+.item-price-summary-item:last-child {
+  border-right: none;
+}
+
+.item-price-summary-label {
+  font-size: 0.65rem;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--text-muted);
+}
+
+.item-price-summary-value {
+  font-size: 0.85rem;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  color: var(--text);
+  line-height: 1.2;
+}
+
+.item-ready-banner {
+  padding: 10px 14px;
+  margin-bottom: 12px;
+  border-radius: var(--radius-md);
+  border: 1px solid color-mix(in srgb, var(--gold) 40%, var(--border));
+  background: color-mix(in srgb, var(--gold) 12%, var(--surface-2, var(--surface-3)));
+  font-size: 0.9rem;
+  font-weight: 500;
+  color: var(--text);
+}
+
+.listing-listed-strip {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  width: 100%;
+  padding: 10px 12px;
+  margin-bottom: 8px;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--border);
+  background: var(--surface-3);
+  cursor: pointer;
+}
+
+.listing-listed-strip input {
+  margin-top: 3px;
+  flex-shrink: 0;
+}
+
+.listing-listed-strip-text {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.listing-listed-strip-title {
+  font-size: 0.9rem;
+  font-weight: 600;
+  color: var(--text);
+}
+
+.photo-review-footer-main {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px 16px;
+  width: 100%;
+}
+
+.photo-review-footer-start {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+}
+
+/* Split layout owns the grid — don't apply legacy photo-review body grid on top. */
+.item-detail-modal .photo-review-body:has(.item-detail-layout) {
+  display: block;
+}
+
 .detail-dl {
   display: grid;
   grid-template-columns: auto 1fr;
@@ -2448,27 +2594,33 @@ select.market-price-source-select option {
   box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 45%, transparent);
 }
 
-.product-image-picker-thumb-check {
-  position: absolute;
-  top: 4px;
-  right: 4px;
-  z-index: 2;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  width: 22px;
-  height: 22px;
-  border-radius: 4px;
-  background: rgba(0, 0, 0, 0.55);
+.product-image-picker-thumb-preview {
   cursor: pointer;
 }
 
-.product-image-picker-thumb-check input {
-  margin: 0;
-  width: 14px;
-  height: 14px;
+.product-image-picker-thumb-remove {
+  position: absolute;
+  top: -6px;
+  right: -6px;
+  z-index: 3;
+  width: 22px;
+  height: 22px;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--text-muted);
+  font-size: 0.95rem;
+  line-height: 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   cursor: pointer;
-  accent-color: var(--accent);
+  padding: 0;
+}
+
+.product-image-picker-thumb-remove:hover {
+  color: var(--red);
+  border-color: color-mix(in srgb, var(--red) 40%, var(--border));
 }
 
 .product-image-picker-thumb-order {

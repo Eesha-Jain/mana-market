@@ -337,7 +337,7 @@ export type ItemListing = UserItemWithCatalog;
 export type EbayCondition = ItemCondition;
 
 export const EBAY_CONDITIONS = ITEM_CONDITIONS.map(c => ({
-  id: 0,
+  id: c.id,
   label: c.label,
   description: c.description,
   mtgEquivalent: c.label,

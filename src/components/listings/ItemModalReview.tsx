@@ -91,8 +91,12 @@ export function ItemModalReview({
     <ItemModalShell
       overlayClassName={draft.isPhoto ? 'modal-overlay--photo-review' : 'modal-overlay--entry-review'}
       modalClassName="photo-review-modal"
+      layout="split"
       title={modalTitle}
       subtitle={modalSubtitle}
+      matchStatusLabel={
+        matchUncertain ? 'Needs check' : draft.activeProduct ? 'Matched' : 'No match'
+      }
       batchProgress={batchProgress}
       batchLabel={draft.isPhoto ? 'Photo' : 'Entry'}
       onClose={onClose}

@@ -45,7 +45,7 @@ export function InventoryCardGrid({
               onChange={() => onToggleSelectAll?.()}
               aria-label="Select all on this page"
             />
-            {allSelected ? 'Clear page' : 'Select page'}
+            {allSelected ? 'Clear this page' : 'Select this page'}
           </label>
         </div>
       )}

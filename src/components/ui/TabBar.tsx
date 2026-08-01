@@ -1,12 +1,14 @@
 'use client';
 
-import { useRef, type KeyboardEvent } from 'react';
+import { useRef, type KeyboardEvent, type ReactNode } from 'react';
 
 export interface TabDefinition<T extends string> {
   id: T;
   label: string;
   /** Optional count shown as a compact badge on the tab. */
   count?: number;
+  /** Optional decorative icon (aria-hidden at render). */
+  icon?: ReactNode;
 }
 
 interface TabBarProps<T extends string> {
@@ -75,6 +77,11 @@ export function TabBar<T extends string>({
           onKeyDown={e => handleKeyDown(e, index)}
           disabled={disabled}
         >
+          {tab.icon ? (
+            <span className="tab-btn-icon" aria-hidden="true">
+              {tab.icon}
+            </span>
+          ) : null}
           <span className="tab-btn-label">{tab.label}</span>
           {typeof tab.count === 'number' ? (
             <span className="tab-btn-count">{tab.count}</span>

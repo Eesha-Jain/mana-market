@@ -37,6 +37,19 @@ export function hasCustomTitle(item: UserItemWithCatalog): boolean {
   return !!item.customTitle?.trim();
 }
 
+/**
+ * Draft with a failed/ambiguous lookup that the user has not customized yet.
+ * Safe to bulk re-queue for Amazon/UPC lookup without clobbering edits.
+ */
+export function isDraftUnrecognizedLookupCandidate(item: UserItemWithCatalog): boolean {
+  if (item.workflowStatus !== WORKFLOW_STATUS.Draft) return false;
+  if (!isItemNotFound(item) && !isItemAmbiguous(item)) return false;
+  if (hasCustomTitle(item)) return false;
+  if (item.customDescription?.trim()) return false;
+  if (item.userImageUrl?.trim()) return false;
+  return true;
+}
+
 export function getCatalogImageUrls(catalog: CatalogItem | null | undefined): string[] {
   if (!catalog) return [];
   const fromSnapshot = catalog.catalogSnapshot.imageUrls ?? [];

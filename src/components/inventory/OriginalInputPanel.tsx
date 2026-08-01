@@ -115,7 +115,15 @@ function OriginalInputDetails({
   );
 }
 
-export function OriginalInputPanel({ item }: { item: UserItemWithCatalog }) {
+export function OriginalInputPanel({
+  item,
+  defaultOpen = false,
+  warning,
+}: {
+  item: UserItemWithCatalog;
+  defaultOpen?: boolean;
+  warning?: string;
+}) {
   return (
     <OriginalInputDetails
       source={item.source}
@@ -126,6 +134,8 @@ export function OriginalInputPanel({ item }: { item: UserItemWithCatalog }) {
       notes={item.notes}
       matchedTitle={item.catalog?.title}
       detectedTitle={getDetectedTitle(item)}
+      defaultOpen={defaultOpen}
+      warning={warning}
     />
   );
 }

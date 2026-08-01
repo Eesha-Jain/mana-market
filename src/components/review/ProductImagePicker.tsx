@@ -149,10 +149,18 @@ export function ProductImagePicker({
     setSlideIndex(nextUrls.length - 1);
   };
 
-  const handleThumbClick = (url: string) => {
+  /** Click toggles selection; if already selected, also show as hero preview. */
+  const handleThumbClick = (url: string, isUser: boolean) => {
     const index = selectedIndex.get(url);
-    if (index == null) return;
-    setSlideIndex(index);
+    if (index != null) {
+      setSlideIndex(index);
+      return;
+    }
+    toggleCandidate(url, isUser);
+  };
+
+  const handleThumbKeyToggle = (url: string, isUser: boolean) => {
+    toggleCandidate(url, isUser);
   };
 
   const handleUpload = async (event: ChangeEvent<HTMLInputElement>) => {
@@ -228,7 +236,7 @@ export function ProductImagePicker({
         </div>
       ) : allCandidates.length > 0 ? (
         <div className="product-image-picker-empty">
-          <p>Check images below to build your listing slideshow.</p>
+          <p>Click images below to build your listing slideshow.</p>
         </div>
       ) : (
         <div className="product-image-picker-empty">
@@ -241,8 +249,8 @@ export function ProductImagePicker({
         <div className="product-image-picker-candidates">
           <span className="product-image-picker-label">Choose images</span>
           <p className="product-image-picker-hint">
-            Check to add. Click a selected thumbnail to preview it. Selection order is slideshow
-            order — first is the cover.
+            Click to add. First selected is the cover. Click a selected image to preview — use
+            Remove to drop it.
           </p>
           <div className="product-image-picker-grid">
             {allCandidates.map(candidate => {
@@ -261,32 +269,20 @@ export function ProductImagePicker({
                     .filter(Boolean)
                     .join(' ')}
                 >
-                  <label className="product-image-picker-thumb-check">
-                    <input
-                      type="checkbox"
-                      checked={isSelected}
-                      onChange={() => toggleCandidate(candidate.url, isUser)}
-                      aria-label={
-                        isSelected
-                          ? `Remove image ${order + 1} from selection`
-                          : `Add image from ${getImageSourceLabel(candidate.source)}`
-                      }
-                    />
-                  </label>
                   <button
                     type="button"
                     className="product-image-picker-thumb-preview"
-                    onClick={() => handleThumbClick(candidate.url)}
-                    disabled={!isSelected}
+                    onClick={() => handleThumbClick(candidate.url, isUser)}
+                    aria-pressed={isSelected}
                     title={
                       isSelected
-                        ? `Preview image ${order + 1}`
-                        : 'Check this image to add it to the slideshow'
+                        ? `Preview image ${order + 1} (cover order)`
+                        : `Add image from ${getImageSourceLabel(candidate.source)}`
                     }
                     aria-label={
                       isSelected
-                        ? `Preview selected image ${order + 1}`
-                        : `Image not selected — use checkbox to add`
+                        ? `Selected image ${order + 1} — click to preview`
+                        : `Add image from ${getImageSourceLabel(candidate.source)}`
                     }
                   >
                     <img src={candidate.url} alt="" />
@@ -299,6 +295,17 @@ export function ProductImagePicker({
                       {getImageSourceLabel(candidate.source)}
                     </span>
                   </button>
+                  {isSelected && (
+                    <button
+                      type="button"
+                      className="product-image-picker-thumb-remove"
+                      onClick={() => handleThumbKeyToggle(candidate.url, isUser)}
+                      aria-label={`Remove image ${order + 1} from selection`}
+                      title="Remove from slideshow"
+                    >
+                      ×
+                    </button>
+                  )}
                 </div>
               );
             })}

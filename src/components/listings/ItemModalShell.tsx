@@ -15,6 +15,7 @@ import {
   type ProductImageSelection,
 } from '@/components/review/ProductImagePicker';
 import type { TextCaseFormat } from '@/utils/textCase';
+import { formatPrice } from '@/utils/productApi';
 import { ConditionQuantityFields } from './ConditionQuantityFields';
 import { ListingPricingFields } from './ListingPricingFields';
 import { MarketPriceSourceFields } from './MarketPriceSourceFields';
@@ -32,7 +33,7 @@ export interface ItemModalShellProps {
 
   title: ReactNode;
   subtitle?: ReactNode;
-  /** Extra content beside the modal title (e.g. Refresh match). */
+  /** Extra content beside the modal title (e.g. nav arrows). */
   headerExtra?: ReactNode;
   batchProgress?: BatchProgress;
   batchLabel?: string;
@@ -94,6 +95,9 @@ export interface ItemModalShellProps {
   onPercentBelowChange: (value: number) => void;
   onManualPriceChange: (value: number) => void;
 
+  /** Optional override for match status in the header chip (defaults from product). */
+  matchStatusLabel?: string;
+
   listedToggle?: {
     checked: boolean;
     onChange: (checked: boolean) => void;
@@ -118,7 +122,7 @@ export interface ItemModalShellProps {
 export function ItemModalShell({
   overlayClassName = '',
   modalClassName = '',
-  layout = 'stacked',
+  layout = 'split',
   title,
   subtitle,
   headerExtra,
@@ -135,7 +139,7 @@ export function ItemModalShell({
   mediaAside,
   beforeForm,
   afterForm,
-  formSectionTitle = 'Listing details',
+  formSectionTitle = 'Listing',
   readOnly = false,
   titleValue,
   onTitleChange,
@@ -170,6 +174,7 @@ export function ItemModalShell({
   onPricingModeChange,
   onPercentBelowChange,
   onManualPriceChange,
+  matchStatusLabel,
   listedToggle,
   onDelete,
   footerBefore,
@@ -194,103 +199,142 @@ export function ItemModalShell({
     return () => document.removeEventListener('keydown', onKeyDown);
   }, [onPrimary, primaryBusy, primaryDisabledReason]);
 
+  const resolvedMatchStatus =
+    matchStatusLabel ?? (product ? 'Matched' : 'No match');
+
+  const priceSummary = (
+    <div className="item-price-summary" aria-label="Price summary">
+      <span className="item-price-summary-item">
+        <span className="item-price-summary-label">Your price</span>
+        <span className="item-price-summary-value">
+          {finalPrice != null && finalPrice > 0 ? formatPrice(finalPrice) : '—'}
+        </span>
+      </span>
+      <span className="item-price-summary-item">
+        <span className="item-price-summary-label">Market</span>
+        <span className="item-price-summary-value">
+          {marketPrice != null && marketPrice > 0 ? formatPrice(marketPrice) : '—'}
+        </span>
+      </span>
+      <span className="item-price-summary-item">
+        <span className="item-price-summary-label">Match</span>
+        <span className="item-price-summary-value">{resolvedMatchStatus}</span>
+      </span>
+    </div>
+  );
+
+  const listedStrip = listedToggle ? (
+    <label className="listing-listed-strip">
+      <input
+        type="checkbox"
+        checked={listedToggle.checked}
+        onChange={e => listedToggle.onChange(e.target.checked)}
+      />
+      <span className="listing-listed-strip-text">
+        <span className="listing-listed-strip-title">Listed on marketplace?</span>
+        <span className="text-muted-sm">
+          {listedToggle.checked
+            ? 'Marked live on the marketplace.'
+            : 'Check after you finish a guided listing (Facebook / TCGplayer) outside the app.'}
+        </span>
+      </span>
+    </label>
+  ) : null;
+
   const formFields = (
     <div className="item-detail-form">
-      <LabeledFieldWithCase
-        label="Listing title"
-        required={titleRequired}
-        placeholder={titlePlaceholder}
-        value={titleValue}
-        onChange={onTitleChange}
-        onFormatted={onTitleFormatted}
-        onFormatSelect={onTitleFormatSelect}
-        hint={titleHint}
-        readOnly={readOnly}
-      />
+      <section className="item-detail-section" aria-labelledby="item-section-listing">
+        <h3 id="item-section-listing" className="item-detail-section-title">
+          {formSectionTitle}
+        </h3>
+        <LabeledFieldWithCase
+          label="Listing title"
+          required={titleRequired}
+          placeholder={titlePlaceholder}
+          value={titleValue}
+          onChange={onTitleChange}
+          onFormatted={onTitleFormatted}
+          onFormatSelect={onTitleFormatSelect}
+          hint={titleHint}
+          readOnly={readOnly}
+        />
 
-      <LabeledFieldWithCase
-        label="Description"
-        multiline
-        rows={5}
-        placeholder={descriptionPlaceholder}
-        value={descriptionValue}
-        onChange={onDescriptionChange}
-        onFormatted={onDescriptionFormatted}
-        onFormatSelect={onDescriptionFormatSelect}
-        hint={descriptionHint}
-        readOnly={readOnly}
-      />
+        <LabeledFieldWithCase
+          label="Description"
+          multiline
+          rows={5}
+          placeholder={descriptionPlaceholder}
+          value={descriptionValue}
+          onChange={onDescriptionChange}
+          onFormatted={onDescriptionFormatted}
+          onFormatSelect={onDescriptionFormatSelect}
+          hint={descriptionHint}
+          readOnly={readOnly}
+        />
 
-      {conditionQuantitySection ?? (
-        onConditionChange &&
-        onQuantityChange && (
-          <ConditionQuantityFields
-            condition={condition}
-            quantity={quantity}
-            onConditionChange={onConditionChange}
-            onQuantityChange={onQuantityChange}
-            readOnly={readOnly}
-          />
-        )
-      )}
-
-      {batchProgress &&
-        !readOnly &&
-        (batchProgress.remaining ?? 0) > 0 &&
-        condition &&
-        onApplyConditionToRemaining && (
-          <button
-            type="button"
-            className="btn-link btn-sm batch-apply-condition-btn"
-            onClick={() => onApplyConditionToRemaining(condition)}
-          >
-            Apply &ldquo;{condition}&rdquo; to remaining {batchProgress.remaining} item
-            {batchProgress.remaining !== 1 ? 's' : ''}
-          </button>
+        {conditionQuantitySection ?? (
+          onConditionChange &&
+          onQuantityChange && (
+            <ConditionQuantityFields
+              condition={condition}
+              quantity={quantity}
+              onConditionChange={onConditionChange}
+              onQuantityChange={onQuantityChange}
+              readOnly={readOnly}
+            />
+          )
         )}
 
-      {matchInsight}
+        {batchProgress &&
+          !readOnly &&
+          (batchProgress.remaining ?? 0) > 0 &&
+          condition &&
+          onApplyConditionToRemaining && (
+            <button
+              type="button"
+              className="btn-link btn-sm batch-apply-condition-btn"
+              onClick={() => onApplyConditionToRemaining(condition)}
+            >
+              Apply &ldquo;{condition}&rdquo; to remaining {batchProgress.remaining} item
+              {batchProgress.remaining !== 1 ? 's' : ''}
+            </button>
+          )}
+      </section>
 
-      <MarketPriceSourceFields
-        product={product}
-        preference={marketPricePreference}
-        selectedSource={selectedMarketPriceSource}
-        onPreferenceChange={onMarketPricePreferenceChange}
-        onSelectedSourceChange={onSelectedMarketPriceSourceChange}
-        readOnly={readOnly}
-      />
+      <section className="item-detail-section item-detail-section--match" aria-labelledby="item-section-match">
+        <h3 id="item-section-match" className="item-detail-section-title">
+          Match &amp; price
+        </h3>
+        {matchInsight}
+        <MarketPriceSourceFields
+          product={product}
+          preference={marketPricePreference}
+          selectedSource={selectedMarketPriceSource}
+          onPreferenceChange={onMarketPricePreferenceChange}
+          onSelectedSourceChange={onSelectedMarketPriceSourceChange}
+          readOnly={readOnly}
+        />
+        <ListingPricingFields
+          marketPrice={marketPrice}
+          pricingMode={pricingMode}
+          percentBelow={percentBelow}
+          manualPrice={manualPrice}
+          finalPrice={finalPrice}
+          onPricingModeChange={onPricingModeChange}
+          onPercentBelowChange={onPercentBelowChange}
+          onManualPriceChange={onManualPriceChange}
+          readOnly={readOnly}
+        />
+      </section>
 
-      <ListingPricingFields
-        marketPrice={marketPrice}
-        pricingMode={pricingMode}
-        percentBelow={percentBelow}
-        manualPrice={manualPrice}
-        finalPrice={finalPrice}
-        onPricingModeChange={onPricingModeChange}
-        onPercentBelowChange={onPercentBelowChange}
-        onManualPriceChange={onManualPriceChange}
-        readOnly={readOnly}
-      />
-
-      {listedToggle && (
-        <label className="detail-field listing-listed-toggle">
-          <span className="listing-listed-toggle-label">
-            <input
-              type="checkbox"
-              checked={listedToggle.checked}
-              onChange={e => listedToggle.onChange(e.target.checked)}
-            />
-            Listed on marketplace?
-          </span>
-          <span className="text-muted-sm">
-            {listedToggle.checked
-              ? 'Marked live on the marketplace.'
-              : 'Check after you finish a guided listing (Facebook / TCGplayer) outside the app.'}
-          </span>
-        </label>
-      )}
-
-      {afterForm}
+      {afterForm ? (
+        <section className="item-detail-section" aria-labelledby="item-section-tags">
+          <h3 id="item-section-tags" className="item-detail-section-title">
+            Tags
+          </h3>
+          {afterForm}
+        </section>
+      ) : null}
     </div>
   );
 
@@ -308,6 +352,13 @@ export function ItemModalShell({
     </>
   );
 
+  const formColumn = (
+    <div className="item-detail-form-column">
+      {beforeForm}
+      {formFields}
+    </div>
+  );
+
   const bodyContent = (
     <>
       {beforeBody}
@@ -315,20 +366,12 @@ export function ItemModalShell({
       {layout === 'split' ? (
         <div className="item-detail-layout">
           <div className="item-detail-media">{imageBlock}</div>
-          <div>
-            <h3 className="item-detail-section-title">{formSectionTitle}</h3>
-            {beforeForm}
-            {formFields}
-          </div>
+          {formColumn}
         </div>
       ) : (
         <>
           {imageBlock}
-          {beforeForm}
-          <section className="photo-review-section photo-review-form">
-            <h3 className="item-detail-section-title">{formSectionTitle}</h3>
-            {formFields}
-          </section>
+          <section className="photo-review-section photo-review-form">{formColumn}</section>
         </>
       )}
     </>
@@ -336,42 +379,63 @@ export function ItemModalShell({
 
   const footerContent = (
     <>
-      {footerBefore}
-      {onDelete && (
-        <button
-          type="button"
-          className="btn-danger-ghost"
-          onClick={onDelete}
-          disabled={primaryBusy}
-        >
-          Delete
-        </button>
-      )}
-      <div className="modal-footer-actions">
-        {batchProgress && batchProgress.total > 1 && (
-          <span className="photo-batch-footer-progress photo-batch-footer-progress--desktop">
-            {batchLabel} {batchProgress.current} of {batchProgress.total}
-          </span>
-        )}
-        {primaryDisabledReason && !primaryBusy && (
-          <span className="modal-footer-blocker">{primaryDisabledReason}</span>
-        )}
-        <button type="button" className="btn-ghost" onClick={onSecondary} disabled={primaryBusy}>
-          {secondaryLabel}
-        </button>
-        {primaryLabel && onPrimary && (
-          <button
-            type="button"
-            className="btn-primary"
-            onClick={onPrimary}
-            disabled={primaryBusy || Boolean(primaryDisabledReason)}
-            aria-busy={primaryBusy || undefined}
-          >
-            {primaryBusy ? primaryBusyLabel : primaryLabel}
+      {listedStrip}
+      <div className="photo-review-footer-main">
+        <div className="photo-review-footer-start">
+          {footerBefore}
+          {onDelete && (
+            <button
+              type="button"
+              className="btn-danger-ghost"
+              onClick={onDelete}
+              disabled={primaryBusy}
+            >
+              Delete
+            </button>
+          )}
+        </div>
+        <div className="modal-footer-actions">
+          {batchProgress && batchProgress.total > 1 && (
+            <span className="photo-batch-footer-progress photo-batch-footer-progress--desktop">
+              {batchLabel} {batchProgress.current} of {batchProgress.total}
+            </span>
+          )}
+          {primaryDisabledReason && !primaryBusy && (
+            <span className="modal-footer-blocker">{primaryDisabledReason}</span>
+          )}
+          <button type="button" className="btn-ghost" onClick={onSecondary} disabled={primaryBusy}>
+            {secondaryLabel}
           </button>
-        )}
+          {primaryLabel && onPrimary && (
+            <button
+              type="button"
+              className="btn-primary"
+              onClick={onPrimary}
+              disabled={primaryBusy || Boolean(primaryDisabledReason)}
+              aria-busy={primaryBusy || undefined}
+            >
+              {primaryBusy ? primaryBusyLabel : primaryLabel}
+            </button>
+          )}
+        </div>
       </div>
     </>
+  );
+
+  const titleExtra = (
+    <div className="item-modal-header-extra">
+      {priceSummary}
+      {batchProgress && batchProgress.total > 1 ? (
+        <>
+          {headerExtra}
+          <span className="photo-review-batch-badge">
+            {batchProgress.current}/{batchProgress.total}
+          </span>
+        </>
+      ) : (
+        headerExtra
+      )}
+    </div>
   );
 
   return (
@@ -384,18 +448,7 @@ export function ItemModalShell({
       subtitleClassName="photo-review-subtitle"
       title={title}
       subtitle={subtitle}
-      titleExtra={
-        batchProgress && batchProgress.total > 1 ? (
-          <>
-            {headerExtra}
-            <span className="photo-review-batch-badge">
-              {batchProgress.current}/{batchProgress.total}
-            </span>
-          </>
-        ) : (
-          headerExtra
-        )
-      }
+      titleExtra={titleExtra}
       bodyClassName="item-detail-body photo-review-body"
       footerClassName="photo-review-footer"
       footer={footerContent}
