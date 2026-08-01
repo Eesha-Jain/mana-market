@@ -1,4 +1,4 @@
-import type { UserItemWithCatalog, EbayListingPayload } from '../types';
+import type { ItemCondition, UserItemWithCatalog, EbayListingPayload } from '../types';
 import { EBAY_CONDITIONS, LOOKUP_STATUS, WORKFLOW_STATUS } from '../types';
 import {
   getItemTitle,
@@ -14,6 +14,16 @@ import { calculateDraftPrice } from './pricing';
 
 const MTG_BOOSTER_CATEGORY = '183451';
 const MTG_SEALED_CATEGORY = '183454';
+
+/** eBay condition IDs for sealed/trading-card inventory. */
+const CONDITION_IDS: Record<ItemCondition, number> = {
+  New: 1000,
+  'Like New': 2750,
+  'Very Good': 4000,
+  Good: 5000,
+  Acceptable: 6000,
+  'For Parts or Not Working': 7000,
+};
 
 function detectCategory(title: string): string {
   const t = title.toLowerCase();
@@ -140,7 +150,7 @@ export function buildEbayListing(item: UserItemWithCatalog): EbayListingPayload 
     description: buildDescription(item),
     primaryCategory: { categoryId: detectCategory(product.title) },
     startPrice: price,
-    conditionId: conditionInfo.id,
+    conditionId: CONDITION_IDS[conditionInfo.label],
     conditionDescription: item.condition,
     quantity: item.quantity,
     pictureUrls: getItemPictureUrls(item),
