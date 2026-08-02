@@ -20,8 +20,8 @@ interface ProductReviewFlowProps {
   loading?: boolean;
   loadingMessage?: string;
   onConfirm: (payload: ProductReviewConfirmPayload, leaveAsDraft?: boolean) => void;
-  /** Re-fetch Amazon / UPC match for the current review. */
-  onRefreshLookup?: () => void;
+  /** Re-fetch Amazon / UPC match for the current review (optional custom query). */
+  onRefreshLookup?: (query?: string) => void;
   /** X / overlay — exit the whole batch (or cancel a single review). */
   onClose: () => void;
   /** Skip only the current entry and continue the batch. Defaults to onClose. */

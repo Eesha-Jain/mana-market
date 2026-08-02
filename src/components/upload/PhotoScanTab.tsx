@@ -4,7 +4,7 @@ import { forwardRef, useImperativeHandle, useState, useRef, type ChangeEvent } f
 import { useInventory } from '@/contexts/InventoryContext';
 import { useToast } from '@/contexts/ToastContext';
 import { useUserSettings } from '@/contexts/UserSettingsContext';
-import { buildPhotoReviewData, resolveConfirmedPricing } from '@/utils/review';
+import { buildPhotoReviewData, lookupProductForReview, resolveConfirmedPricing } from '@/utils/review';
 import { persistPhotoScanImage } from '@/utils/images';
 import { ProductReviewFlow } from '@/components/review/ProductReviewFlow';
 import { PhotoCaptureTargetSelector } from './PhotoCaptureTargetSelector';
@@ -345,8 +345,54 @@ export const PhotoScanTab = forwardRef<PhotoScanTabHandle>(function PhotoScanTab
     resetSingle();
   };
 
-  const refreshCurrentPhotoLookup = () => {
+  const refreshCurrentPhotoLookup = (queryOverride?: string) => {
     if (scanning) return;
+
+    const trimmed = queryOverride?.trim();
+    const existing = reviewData;
+    if (trimmed && existing) {
+      const runId = bulkProcessingRef.current
+        ? ++bulkRunIdRef.current
+        : ++singleRunIdRef.current;
+      setScanning(true);
+      void (async () => {
+        try {
+          const lookup = await lookupProductForReview(trimmed, {
+            originalUpc: existing.originalUpc,
+            originalSku: existing.originalSku,
+            forceRefresh: true,
+          });
+          const stillCurrent = bulkProcessingRef.current
+            ? runId === bulkRunIdRef.current
+            : runId === singleRunIdRef.current;
+          if (!stillCurrent) return;
+          setReviewData({
+            ...existing,
+            searchQuery: trimmed,
+            matchedProduct: lookup.matchedProduct,
+            suggestedProduct: lookup.matchedProduct,
+            ambiguousResults: lookup.ambiguousResults,
+            ambiguousReason: lookup.ambiguousReason,
+            imageCandidates: lookup.imageCandidates ?? existing.imageCandidates,
+            missingImage: lookup.missingImage,
+            lookupError: lookup.lookupError,
+            scanError: undefined,
+          });
+        } catch (err) {
+          const stillCurrent = bulkProcessingRef.current
+            ? runId === bulkRunIdRef.current
+            : runId === singleRunIdRef.current;
+          if (!stillCurrent) return;
+          toast.error(err instanceof Error ? err.message : 'Lookup failed.');
+        } finally {
+          const stillCurrent = bulkProcessingRef.current
+            ? runId === bulkRunIdRef.current
+            : runId === singleRunIdRef.current;
+          if (stillCurrent) setScanning(false);
+        }
+      })();
+      return;
+    }
 
     const captureTarget = ensureCaptureTarget();
     if (!captureTarget) return;

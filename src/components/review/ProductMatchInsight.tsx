@@ -22,9 +22,16 @@ interface ProductMatchInsightProps {
   emptyMessage?: string;
   /** Warning shown above a match that a refresh could not confirm. */
   staleWarning?: string;
+  /** Status line when a background lookup is still pending (Idle / Searching). */
+  pendingMessage?: string;
+  /** Editable Amazon/UPC search text — always shown when lookup is available. */
+  searchQuery?: string;
+  onSearchQueryChange?: (value: string) => void;
   onPickDifferent?: () => void;
   onRefresh?: () => void;
   refreshing?: boolean;
+  /** Hide the search field (e.g. read-only modal). */
+  searchReadOnly?: boolean;
 }
 
 export function ProductMatchInsight({
@@ -34,9 +41,13 @@ export function ProductMatchInsight({
   upc,
   emptyMessage,
   staleWarning,
+  pendingMessage,
+  searchQuery,
+  onSearchQueryChange,
   onPickDifferent,
   onRefresh,
   refreshing = false,
+  searchReadOnly = false,
 }: ProductMatchInsightProps) {
   const market = product
     ? marketPrice !== undefined
@@ -52,21 +63,14 @@ export function ProductMatchInsight({
     o => o.price === market && o.note,
   )?.note;
 
+  const showSearch = onRefresh && searchQuery !== undefined && onSearchQueryChange;
+  const showHelper = !product || Boolean(staleWarning) || Boolean(pendingMessage);
+
   return (
     <div className="product-match-panel">
       <div className="product-match-panel-head">
         <span className="product-match-panel-label">Online match</span>
         <div className="product-match-panel-actions">
-          {onRefresh && (
-            <button
-              type="button"
-              className="btn-ghost btn-sm product-match-panel-change"
-              onClick={onRefresh}
-              disabled={refreshing}
-            >
-              {refreshing ? 'Looking up…' : 'Refresh'}
-            </button>
-          )}
           {onPickDifferent && (
             <button
               type="button"
@@ -79,6 +83,64 @@ export function ProductMatchInsight({
         </div>
       </div>
 
+      {showSearch && (
+        <div className="product-match-search">
+          <label className="product-match-search-label" htmlFor="product-match-search-input">
+            Search for
+          </label>
+          <div className="product-match-search-row">
+            <input
+              id="product-match-search-input"
+              type="text"
+              className="input product-match-search-input"
+              value={searchQuery}
+              onChange={e => onSearchQueryChange?.(e.target.value)}
+              onKeyDown={e => {
+                if (e.key === 'Enter') {
+                  e.preventDefault();
+                  if (!refreshing && !searchReadOnly) onRefresh?.();
+                }
+              }}
+              disabled={refreshing || searchReadOnly}
+              placeholder="Product name or keywords…"
+              autoComplete="off"
+            />
+            <button
+              type="button"
+              className="btn-secondary btn-sm product-match-search-btn"
+              onClick={onRefresh}
+              disabled={refreshing || searchReadOnly || !searchQuery.trim()}
+            >
+              {refreshing ? 'Looking up…' : 'Look up'}
+            </button>
+          </div>
+          {showHelper && (
+            <p className="product-match-search-hint">
+              Try a shorter product name if the spreadsheet title didn&apos;t match.
+            </p>
+          )}
+        </div>
+      )}
+
+      {!showSearch && onRefresh && (
+        <div className="product-match-panel-actions product-match-panel-actions--solo">
+          <button
+            type="button"
+            className="btn-ghost btn-sm product-match-panel-change"
+            onClick={onRefresh}
+            disabled={refreshing}
+          >
+            {refreshing ? 'Looking up…' : 'Look up'}
+          </button>
+        </div>
+      )}
+
+      {pendingMessage && !product && (
+        <p className="product-match-pending" role="status">
+          {pendingMessage}
+        </p>
+      )}
+
       {!product ? (
         <>
           {displayUpc && (
@@ -88,10 +150,12 @@ export function ProductMatchInsight({
               </span>
             </div>
           )}
-          <p className="product-match-panel-empty">
-            {emptyMessage ||
-              'No online match yet. Refresh to try Amazon & UPC again, or fill in details manually.'}
-          </p>
+          {!pendingMessage && (
+            <p className="product-match-panel-empty">
+              {emptyMessage ||
+                'No online match yet. Look up again with a better search, or fill in details manually.'}
+            </p>
+          )}
         </>
       ) : (
         <>

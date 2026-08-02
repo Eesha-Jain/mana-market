@@ -2721,6 +2721,52 @@ select.market-price-source-select option {
   cursor: wait;
 }
 
+.product-match-panel-actions--solo {
+  justify-content: flex-end;
+}
+
+.product-match-search {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.product-match-search-label {
+  font-size: 0.75rem;
+  font-weight: 600;
+  color: var(--text-muted);
+}
+
+.product-match-search-row {
+  display: flex;
+  gap: 8px;
+  align-items: stretch;
+}
+
+.product-match-search-input {
+  flex: 1;
+  min-width: 0;
+  font-size: 0.875rem;
+  padding: 6px 10px;
+}
+
+.product-match-search-btn {
+  flex-shrink: 0;
+  white-space: nowrap;
+}
+
+.product-match-search-hint {
+  margin: 0;
+  font-size: 0.75rem;
+  line-height: 1.35;
+  color: var(--text-muted);
+}
+
+.manage-lookup-status {
+  margin: 0 0 12px;
+  padding: 0 2px;
+}
+
 .product-match-panel-empty {
   margin: 0;
   font-size: 0.82rem;

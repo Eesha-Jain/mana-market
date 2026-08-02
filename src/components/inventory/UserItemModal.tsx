@@ -91,7 +91,7 @@ export function UserItemModal({
   navigation,
 }: UserItemModalProps) {
   const { settings } = useUserSettings();
-  const { applyReviewToItem, updateItem } = useInventory();
+  const { applyReviewToItem, updateItem, clearLookupRetry } = useInventory();
   const toast = useToast();
   const product = useMemo(() => catalogToProduct(item.catalog, item), [item]);
 
@@ -114,6 +114,7 @@ export function UserItemModal({
     preferredImageSource: item.preferredImageSource ?? 'catalog',
   }));
   const [refreshing, setRefreshing] = useState(false);
+  const [searchQuery, setSearchQuery] = useState(item.query);
   const [lookupMessage, setLookupMessage] = useState<string | null>(null);
   /** Candidates from the last ambiguous refresh — kept so "Change" stays available. */
   const [ambiguousOptions, setAmbiguousOptions] = useState<Product[] | null>(null);
@@ -221,6 +222,7 @@ export function UserItemModal({
       userImageUrl: item.userImageUrl ?? undefined,
       preferredImageSource: item.preferredImageSource ?? 'catalog',
     });
+    setSearchQuery(item.query);
     setLookupMessage(null);
     setAmbiguousOptions(null);
     setPickerOpen(false);
@@ -228,6 +230,14 @@ export function UserItemModal({
     setDiscardConfirmOpen(false);
     setPendingNav(null);
   }, [item.id]); // eslint-disable-line react-hooks/exhaustive-deps -- intentional reset on id change
+
+  // Keep search field in sync when the saved query changes (e.g. after Look up
+  // or a background retry). Do not depend on lookupStatus/catalog — those update
+  // while typing and would wipe in-progress edits.
+  useEffect(() => {
+    if (refreshing) return;
+    setSearchQuery(item.query);
+  }, [item.query, refreshing]);
 
   useEffect(() => {
     if (!navigation) return;
@@ -327,8 +337,10 @@ export function UserItemModal({
   const applyMatchedProduct = async (nextProduct: Product) => {
     const previousPrice = item.price;
     const nextPrice = repricedFor(nextProduct);
+    const trimmedQuery = searchQuery.trim() || item.query;
 
     const next = await applyReviewToItem(item.id, {
+      query: trimmedQuery,
       product: nextProduct,
       lookupStatus: LOOKUP_STATUS.Found,
       ...(nextPrice != null ? { price: nextPrice } : {}),
@@ -373,11 +385,25 @@ export function UserItemModal({
   const handleRefreshLookup = async () => {
     if (readOnly || refreshing) return;
 
+    const trimmedQuery = searchQuery.trim();
+    if (!trimmedQuery) {
+      toast.info('Enter a search term to look up.');
+      return;
+    }
+
     setRefreshing(true);
     setLookupMessage(null);
 
     try {
-      const { query, upc, sku } = resolveSearchParams(item.query, {
+      // Claim the lookup so SearchProcessor won't start (or will skip overwrite),
+      // and persist a better query for later retries.
+      clearLookupRetry(item.id);
+      updateItem(item.id, {
+        query: trimmedQuery,
+        lookupStatus: LOOKUP_STATUS.Searching,
+      });
+
+      const { query, upc, sku } = resolveSearchParams(trimmedQuery, {
         originalUpc: item.originalUpc ?? undefined,
         originalSku: item.originalSku ?? undefined,
       });
@@ -391,6 +417,7 @@ export function UserItemModal({
       if (result.type === 'ambiguous') {
         // Drop the stale catalog so the UI stops showing a match we couldn't confirm.
         const next = await applyReviewToItem(item.id, {
+          query: trimmedQuery,
           lookupStatus: LOOKUP_STATUS.Ambiguous,
           clearCatalog: true,
         });
@@ -408,6 +435,7 @@ export function UserItemModal({
 
       if (result.type === 'not_found') {
         const next = await applyReviewToItem(item.id, {
+          query: trimmedQuery,
           lookupStatus: LOOKUP_STATUS.NotFound,
           clearCatalog: true,
         });
@@ -422,10 +450,12 @@ export function UserItemModal({
       const reason = result.reason || 'Product lookup is unavailable.';
       setLookupMessage(reason);
       toast.error(reason);
+      updateItem(item.id, { lookupStatus: LOOKUP_STATUS.NotFound });
     } catch (err) {
       const message = formatSchemaOrDbError(err, 'Lookup failed.');
       setLookupMessage(message);
       toast.error(message);
+      updateItem(item.id, { lookupStatus: LOOKUP_STATUS.NotFound });
     } finally {
       setRefreshing(false);
     }
@@ -482,6 +512,21 @@ export function UserItemModal({
   };
 
   const matchUncertain = !product || matchStale || Boolean(ambiguousOptions?.length);
+  const lookupPending =
+    item.lookupStatus === LOOKUP_STATUS.Idle || item.lookupStatus === LOOKUP_STATUS.Searching;
+  const pendingMessage =
+    lookupPending && !product && !lookupMessage
+      ? item.lookupStatus === LOOKUP_STATUS.Searching || refreshing
+        ? 'Looking up in the background… You can edit the search and look up now to jump ahead.'
+        : 'Queued for online lookup… You can edit the search and look up now.'
+      : undefined;
+  const matchStatusLabel = matchStale
+    ? 'Unconfirmed'
+    : product
+      ? 'Matched'
+      : lookupPending
+        ? 'Looking up'
+        : 'No match';
   const primaryLabel =
     item.workflowStatus === WORKFLOW_STATUS.Draft && hasConfirmedListingPrice(finalPrice)
       ? 'Save & mark Reviewed'
@@ -600,17 +645,21 @@ export function UserItemModal({
           marketSourceLabel={marketSourceLabel}
           upc={itemUpc}
           emptyMessage={lookupMessage ?? undefined}
+          pendingMessage={pendingMessage}
           staleWarning={
             matchStale && product
               ? lookupMessage ??
                 'The last refresh could not confirm this match — the details below may be wrong.'
               : undefined
           }
+          searchQuery={searchQuery}
+          onSearchQueryChange={setSearchQuery}
           onRefresh={readOnly ? undefined : () => void handleRefreshLookup()}
           onPickDifferent={
             !readOnly && ambiguousOptions?.length ? () => setPickerOpen(true) : undefined
           }
           refreshing={refreshing}
+          searchReadOnly={readOnly}
         />
       }
       product={product}
@@ -626,9 +675,7 @@ export function UserItemModal({
       onPricingModeChange={setPricingMode}
       onPercentBelowChange={setPercentBelow}
       onManualPriceChange={setManualPrice}
-      matchStatusLabel={
-        matchStale ? 'Unconfirmed' : product ? 'Matched' : 'No match'
-      }
+      matchStatusLabel={matchStatusLabel}
       listedToggle={
         listedToggle
           ? {

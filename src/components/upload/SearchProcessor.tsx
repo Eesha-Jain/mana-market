@@ -13,7 +13,7 @@ import { getAccessToken } from '@/lib/supabase/client';
 import { upsertCatalogForUserItemAction } from '@/lib/inventory/actions';
 
 export function SearchProcessor() {
-  const { items, updateItem, lookupRetryIds, clearLookupRetry } = useInventory();
+  const { items, updateItem, lookupRetryIds, clearLookupRetry, getItemSnapshot } = useInventory();
   const toast = useToast();
   const busy = useRef(false);
   const lastUnavailableToastRef = useRef<string | null>(null);
@@ -50,10 +50,29 @@ export function SearchProcessor() {
         forceRefresh: isRetry,
       }).catch(() => ({ type: 'unavailable' as const, reason: 'network error' }));
 
+      // Manual Look up may have finished while we were in flight — don't clobber it.
+      const current = getItemSnapshot(id);
+      if (!current || current.lookupStatus !== LOOKUP_STATUS.Searching) {
+        return;
+      }
+      // Query was edited for a manual look up that is still claiming Searching.
+      if (current.query !== query) {
+        return;
+      }
+
       if (result.type === 'found') {
         const token = await getAccessToken();
         if (token) {
           try {
+            // Re-check after the await — modal may have won the race.
+            const stillOurs = getItemSnapshot(id);
+            if (
+              !stillOurs ||
+              stillOurs.lookupStatus !== LOOKUP_STATUS.Searching ||
+              stillOurs.query !== query
+            ) {
+              return;
+            }
             const saved = await upsertCatalogForUserItemAction(token, id, {
               upc: result.product.upc ?? upc ?? null,
               asin: result.product.asin ?? null,
@@ -61,6 +80,14 @@ export function SearchProcessor() {
               description: result.product.description,
               catalogSnapshot: productToCatalogSnapshot(result.product),
             });
+            const afterSave = getItemSnapshot(id);
+            if (
+              !afterSave ||
+              afterSave.lookupStatus !== LOOKUP_STATUS.Searching ||
+              afterSave.query !== query
+            ) {
+              return;
+            }
             updateItem(id, {
               lookupStatus: LOOKUP_STATUS.Found,
               catalog: saved.catalog,
@@ -70,6 +97,14 @@ export function SearchProcessor() {
           } catch {
             // fall through to local update
           }
+        }
+        const stillOurs = getItemSnapshot(id);
+        if (
+          !stillOurs ||
+          stillOurs.lookupStatus !== LOOKUP_STATUS.Searching ||
+          stillOurs.query !== query
+        ) {
+          return;
         }
         updateItem(id, { lookupStatus: LOOKUP_STATUS.Found });
         return;
@@ -102,7 +137,7 @@ export function SearchProcessor() {
         updateItem(id, { lookupStatus: LOOKUP_STATUS.NotFound });
       }
     }
-  }, [items, lookupRetryIds, updateItem, clearLookupRetry, toast]);
+  }, [items, lookupRetryIds, updateItem, clearLookupRetry, getItemSnapshot, toast]);
 
   return null;
 }

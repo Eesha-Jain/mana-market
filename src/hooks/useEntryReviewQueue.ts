@@ -173,9 +173,26 @@ export function useEntryReviewQueue({
     }
   };
 
-  const refreshCurrentEntryLookup = () => {
+  const refreshCurrentEntryLookup = (queryOverride?: string) => {
     if (!entryReviewActiveRef.current) return;
-    void processEntryDraftAt(entryIndexRef.current, entryQueueRef.current, { forceRefresh: true });
+    const index = entryIndexRef.current;
+    const draft = entryQueueRef.current[index];
+    if (!draft) return;
+
+    const trimmed = queryOverride?.trim();
+    if (trimmed && trimmed !== draft.query) {
+      const updated: QueuedEntry = { ...draft, query: trimmed };
+      const nextQueue = entryQueueRef.current.map((entry, i) => (i === index ? updated : entry));
+      entryQueueRef.current = nextQueue;
+      setEntryQueue(nextQueue);
+      void applyReviewToItem(draft.itemId, { query: trimmed }).catch(() => {
+        // Lookup still proceeds with the in-memory query even if persist fails.
+      });
+      void processEntryDraftAt(index, nextQueue, { forceRefresh: true });
+      return;
+    }
+
+    void processEntryDraftAt(index, entryQueueRef.current, { forceRefresh: true });
   };
 
   const startEntryReview = (drafts: EntryReviewDraft[]) => {
@@ -360,7 +377,9 @@ export function useEntryReviewQueue({
 
   /**
    * Import rows straight to Draft, skipping the review modal entirely.
-   * Returns how many were saved so the caller can toast.
+   * Stubs stay Idle so SearchProcessor looks them up in the background —
+   * no sequential Amazon enrich during import.
+   * Returns how many stubs were created so the caller can toast.
    */
   const importEntriesAsDrafts = async (
     drafts: EntryReviewDraft[],
@@ -372,24 +391,24 @@ export function useEntryReviewQueue({
     entrySavingRef.current = true;
     setDraftImportProgress({ done: 0, total: drafts.length });
 
-    const queued: QueuedEntry[] = [];
+    let saved = 0;
+    let failed = 0;
     try {
-      for (const draft of drafts) {
+      for (let i = 0; i < drafts.length; i++) {
+        const draft = drafts[i]!;
+        setDraftImportProgress({ done: i, total: drafts.length });
         try {
-          const item = await addItem(
+          await addItem(
             draft.query,
             draft.source,
             stubOverridesFromDraft(draft, draftPricing),
           );
-          queued.push({ ...draft, itemId: item.id });
+          saved += 1;
         } catch {
-          // Counted as a failure below; the rest of the import continues.
+          failed += 1;
         }
       }
-
-      const { saved, failed } = await enrichQueuedDrafts(queued);
-      const stubFailures = drafts.length - queued.length;
-      return { saved, failed: failed + stubFailures };
+      return { saved, failed };
     } finally {
       entrySavingRef.current = false;
       setDraftImportProgress(null);

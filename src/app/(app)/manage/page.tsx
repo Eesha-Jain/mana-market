@@ -26,6 +26,7 @@ import { useInventory } from '@/contexts/InventoryContext';
 import { useTags } from '@/contexts/TagsContext';
 import { useToast } from '@/contexts/ToastContext';
 import {
+  LOOKUP_STATUS,
   MARKETPLACE_LABELS,
   MARKETPLACE_PLATFORMS,
   WORKFLOW_STATUS,
@@ -297,6 +298,15 @@ function ManagePageInner() {
     [tabItems],
   );
 
+  const pendingLookupCount = useMemo(
+    () =>
+      items.filter(
+        i =>
+          i.lookupStatus === LOOKUP_STATUS.Idle || i.lookupStatus === LOOKUP_STATUS.Searching,
+      ).length,
+    [items],
+  );
+
   const reviewedAll = useMemo(
     () => filterByWorkflow(items, WORKFLOW_STATUS.Reviewed),
     [items],
@@ -361,6 +371,24 @@ function ManagePageInner() {
     if (!selectedItem) return -1;
     return filteredItems.findIndex(i => i.id === selectedItem.id);
   }, [filteredItems, selectedItem]);
+
+  // Keep the open modal in sync when SearchProcessor finishes a background lookup.
+  useEffect(() => {
+    if (!selectedItem) return;
+    const latest = items.find(i => i.id === selectedItem.id);
+    if (!latest) {
+      setSelectedItem(null);
+      return;
+    }
+    if (
+      latest.lookupStatus !== selectedItem.lookupStatus ||
+      latest.query !== selectedItem.query ||
+      latest.catalog?.id !== selectedItem.catalog?.id ||
+      latest.catalog?.updatedAt !== selectedItem.catalog?.updatedAt
+    ) {
+      setSelectedItem(latest);
+    }
+  }, [items, selectedItem]);
 
   const clearSelection = () => {
     setSelectedIds(new Set());
@@ -893,6 +921,13 @@ function ManagePageInner() {
           <TagFilter value={tagFilter} onChange={setTagFilter} />
         </div>
       </div>
+
+      {!isLoading && pendingLookupCount > 0 && (
+        <p className="text-muted-sm manage-lookup-status" role="status">
+          Looking up {pendingLookupCount} item{pendingLookupCount !== 1 ? 's' : ''} in the
+          background…
+        </p>
+      )}
 
       {isLoading && (
         <div className="manage-skeleton organic-panel" aria-busy="true" aria-label="Loading inventory">

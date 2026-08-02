@@ -1,5 +1,6 @@
 'use client';
 
+import { useEffect, useState } from 'react';
 import type { EbayCondition, Product } from '@/types';
 import type { ProductReviewConfirmPayload, ProductReviewData } from '@/utils/review';
 import { ProductMatchInsight } from '@/components/review/ProductMatchInsight';
@@ -23,7 +24,7 @@ export interface ItemModalReviewProps {
   allAmbiguousResults?: Product[] | null;
   onRequestDisambiguation?: () => void;
   /** Re-run Amazon / UPC product lookup without closing the review. */
-  onRefreshLookup?: () => void;
+  onRefreshLookup?: (query?: string) => void;
   /** True while a refresh is in flight with the form still mounted. */
   refreshingLookup?: boolean;
   onConfirm: (payload: ProductReviewConfirmPayload, leaveAsDraft?: boolean) => void;
@@ -55,6 +56,11 @@ export function ItemModalReview({
   dangerous = false,
 }: ItemModalReviewProps) {
   const draft = useReviewDraft({ data, matchedProduct, onConfirm });
+  const [searchQuery, setSearchQuery] = useState(data.searchQuery);
+
+  useEffect(() => {
+    setSearchQuery(data.searchQuery);
+  }, [data.searchQuery]);
 
   const marketSelection = draft.activeProduct
     ? resolveProductMarketSelection(
@@ -183,12 +189,16 @@ export function ItemModalReview({
             }
             upc={data.originalUpc}
             emptyMessage={data.lookupError || data.scanError || undefined}
+            searchQuery={searchQuery}
+            onSearchQueryChange={setSearchQuery}
             onPickDifferent={
               allAmbiguousResults && onRequestDisambiguation
                 ? onRequestDisambiguation
                 : undefined
             }
-            onRefresh={onRefreshLookup}
+            onRefresh={
+              onRefreshLookup ? () => onRefreshLookup(searchQuery) : undefined
+            }
             refreshing={refreshingLookup}
           />
         ) : undefined

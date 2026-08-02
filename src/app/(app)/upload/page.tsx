@@ -159,7 +159,9 @@ export default function Page() {
     if (saved > 0) {
       setBulkText('');
       toast.success(
-        saved === 1 ? 'Imported 1 item as draft.' : `Imported ${saved} items as drafts.`,
+        saved === 1
+          ? 'Imported 1 item as draft. Online lookup will finish in the background.'
+          : `Imported ${saved} items as drafts. Online lookups will finish in the background.`,
       );
       if (failed === 0) router.push('/manage');
     }
@@ -278,7 +280,9 @@ export default function Page() {
       setCsvPreview([]);
       setPasteText('');
       toast.success(
-        saved === 1 ? 'Imported 1 item as draft.' : `Imported ${saved} items as drafts.`,
+        saved === 1
+          ? 'Imported 1 item as draft. Online lookup will finish in the background.'
+          : `Imported ${saved} items as drafts. Online lookups will finish in the background.`,
       );
       if (failed === 0) router.push('/manage');
     }

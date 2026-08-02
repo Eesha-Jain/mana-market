@@ -62,7 +62,13 @@ export function Modal({
   const titleId = useId();
   const panelRef = useRef<HTMLDivElement>(null);
   const previouslyFocused = useRef<HTMLElement | null>(null);
+  const onCloseRef = useRef(onClose);
+  const dangerousRef = useRef(dangerous);
+  onCloseRef.current = onClose;
+  dangerousRef.current = dangerous;
 
+  // Auto-focus once on mount only. Re-running when onClose identity changes
+  // steals focus from inputs on every parent re-render (e.g. typing).
   useEffect(() => {
     previouslyFocused.current =
       document.activeElement instanceof HTMLElement ? document.activeElement : null;
@@ -76,9 +82,9 @@ export function Modal({
     (first ?? panel)?.focus();
 
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape' && !dangerous) {
+      if (event.key === 'Escape' && !dangerousRef.current) {
         event.preventDefault();
-        onClose();
+        onCloseRef.current();
         return;
       }
 
@@ -108,7 +114,7 @@ export function Modal({
       document.body.style.overflow = previousOverflow;
       previouslyFocused.current?.focus?.();
     };
-  }, [dangerous, onClose]);
+  }, []);
 
   const allowOverlayClose = closeOnOverlayClick && !dangerous;
 

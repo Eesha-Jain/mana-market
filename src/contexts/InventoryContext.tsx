@@ -72,6 +72,8 @@ interface InventoryContextType {
   /** Queue an item for a fresh online lookup that ignores its current match. */
   requestLookupRetry: (id: string | string[]) => void;
   clearLookupRetry: (id: string) => void;
+  /** Latest in-memory item snapshot (avoids stale closures in background workers). */
+  getItemSnapshot: (id: string) => UserItemWithCatalog | undefined;
 }
 
 const InventoryContext = createContext<InventoryContextType | null>(null);
@@ -301,6 +303,11 @@ export function InventoryProvider({ children }: { children: ReactNode }) {
     });
   }, []);
 
+  const getItemSnapshot = useCallback(
+    (id: string) => itemsRef.current.find(i => i.id === id),
+    [],
+  );
+
   const getItemsByWorkflow = (status: WorkflowStatus) =>
     items.filter(i => i.workflowStatus === status);
 
@@ -318,6 +325,7 @@ export function InventoryProvider({ children }: { children: ReactNode }) {
         lookupRetryIds,
         requestLookupRetry,
         clearLookupRetry,
+        getItemSnapshot,
       }}
     >
       {children}
