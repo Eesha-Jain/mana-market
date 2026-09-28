@@ -367,6 +367,11 @@ function ManagePageInner() {
     [selectedTabItems],
   );
 
+  const selectedLiveReturnable = useMemo(
+    () => selectedTabItems.filter(i => i.workflowStatus === WORKFLOW_STATUS.Listed),
+    [selectedTabItems],
+  );
+
   const selectedIndex = useMemo(() => {
     if (!selectedItem) return -1;
     return filteredItems.findIndex(i => i.id === selectedItem.id);
@@ -604,6 +609,33 @@ function ManagePageInner() {
       prev ? { ...prev, workflowStatus: WORKFLOW_STATUS.Reviewed } : null,
     );
     toast.info('Moved back to Reviewed — you can edit, then queue for export again.');
+  };
+
+  const handleMoveLiveBackToReady = () => {
+    const targets = selectedLiveReturnable;
+    if (!targets.length) {
+      toast.info('Select live listings to move back. Sold items stay on Live.');
+      return;
+    }
+    for (const item of targets) {
+      updateItem(item.id, { workflowStatus: WORKFLOW_STATUS.Ready });
+    }
+    const skippedSold = selectedTabItems.length - targets.length;
+    toast.success(
+      skippedSold > 0
+        ? `Moved ${targets.length} item${targets.length !== 1 ? 's' : ''} to Ready to export. Sold items stayed on Live.`
+        : `Moved ${targets.length} item${targets.length !== 1 ? 's' : ''} to Ready to export`,
+    );
+    clearSelection();
+  };
+
+  const handleReturnOpenLiveItemToReady = () => {
+    if (!selectedItem || selectedItem.workflowStatus !== WORKFLOW_STATUS.Listed) return;
+    updateItem(selectedItem.id, { workflowStatus: WORKFLOW_STATUS.Ready });
+    setSelectedItem(prev =>
+      prev ? { ...prev, workflowStatus: WORKFLOW_STATUS.Ready } : null,
+    );
+    toast.info('Moved back to Ready to export.');
   };
 
   const goToAdjacentItem = (delta: -1 | 1) => {
@@ -1237,6 +1269,16 @@ function ManagePageInner() {
                 <button
                   type="button"
                   className="btn-ghost"
+                  onClick={handleMoveLiveBackToReady}
+                  disabled={!selectedLiveReturnable.length}
+                  title="Send selected live listings back to Ready to export. Sold items stay on Live."
+                >
+                  <ArrowLeft size={ICON_SIZE} strokeWidth={2} aria-hidden="true" />
+                  Move back to Ready to export ({selectedLiveReturnable.length || 0})
+                </button>
+                <button
+                  type="button"
+                  className="btn-ghost"
                   onClick={() => setConfirm({ kind: 'remove-sold' })}
                   disabled={busy}
                 >
@@ -1333,6 +1375,11 @@ function ManagePageInner() {
           onUnlockEdit={
             selectedItem.workflowStatus === WORKFLOW_STATUS.Ready
               ? handleUnlockReadyItem
+              : undefined
+          }
+          onReturnToReady={
+            selectedItem.workflowStatus === WORKFLOW_STATUS.Listed
+              ? handleReturnOpenLiveItemToReady
               : undefined
           }
           navigation={

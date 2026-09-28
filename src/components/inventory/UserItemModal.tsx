@@ -63,6 +63,8 @@ interface UserItemModalProps {
   readOnly?: boolean;
   /** Move Ready item back to Reviewed for editing. */
   onUnlockEdit?: () => void;
+  /** Move a live listing back to Ready to export. */
+  onReturnToReady?: () => void;
   navigation?: UserItemModalNavigation;
 }
 
@@ -88,6 +90,7 @@ export function UserItemModal({
   onDelete,
   readOnly = false,
   onUnlockEdit,
+  onReturnToReady,
   navigation,
 }: UserItemModalProps) {
   const { settings } = useUserSettings();
@@ -541,7 +544,11 @@ export function UserItemModal({
       title="Edit item"
       subtitle={
         readOnly
-          ? 'Queued for export. Edit to move back to Reviewed.'
+          ? onReturnToReady
+            ? 'Live listing. Move it back to Ready to export to export or list again.'
+            : onUnlockEdit
+              ? 'Queued for export. Edit to move back to Reviewed.'
+              : 'This listing is locked.'
           : 'Update listing details, match, and price.'
       }
       batchProgress={
@@ -574,6 +581,15 @@ export function UserItemModal({
               </button>
             </div>
           )}
+          {readOnly && onReturnToReady ? (
+            <button
+              type="button"
+              className="btn-secondary btn-sm"
+              onClick={onReturnToReady}
+            >
+              Move back to Ready to export
+            </button>
+          ) : null}
           {readOnly && onUnlockEdit ? (
             <button
               type="button"
@@ -588,7 +604,11 @@ export function UserItemModal({
       onClose={requestClose}
       readOnly={readOnly}
       beforeBody={
-        readOnly && onUnlockEdit ? (
+        readOnly && onReturnToReady ? (
+          <div className="item-ready-banner" role="status">
+            Live listing — move it back to Ready to export to export or list again.
+          </div>
+        ) : readOnly && onUnlockEdit ? (
           <div className="item-ready-banner" role="status">
             Queued for export — Edit to change
           </div>
