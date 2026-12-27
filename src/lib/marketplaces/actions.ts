@@ -56,7 +56,7 @@ export async function listOnMarketplaceAction(
           mana_market: { status: 'active', listedAt: new Date().toISOString() },
         },
         workflowStatus: WORKFLOW_STATUS.Listed,
-        targetPlatforms: [...new Set([...item.targetPlatforms, 'mana_market'])],
+        targetPlatforms: [...new Set<MarketplacePlatform>([...item.targetPlatforms, 'mana_market'])],
         updatedAt: new Date().toISOString(),
       };
       await userItemsDb.updateUserItem(supabase, updated, userId);
@@ -88,7 +88,7 @@ export async function listOnMarketplaceAction(
       ...item,
       marketplaceListings,
       workflowStatus: WORKFLOW_STATUS.Listed,
-      targetPlatforms: [...new Set([...item.targetPlatforms, platform])],
+      targetPlatforms: [...new Set<MarketplacePlatform>([...item.targetPlatforms, platform])],
       updatedAt: new Date().toISOString(),
     };
 

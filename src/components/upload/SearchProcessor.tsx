@@ -112,7 +112,9 @@ export function SearchProcessor() {
         reason: 'network error',
         providerCooldownMs: nextCooldownMs.current,
       }));
-      nextCooldownMs.current = result.providerCooldownMs ?? nextCooldownMs.current;
+      if ('providerCooldownMs' in result) {
+        nextCooldownMs.current = result.providerCooldownMs ?? nextCooldownMs.current;
+      }
 
       // Manual Look up may have finished while we were in flight — don't clobber it.
       const current = getItemSnapshot(id);

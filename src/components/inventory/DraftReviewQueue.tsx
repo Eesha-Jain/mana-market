@@ -96,12 +96,17 @@ export function DraftReviewQueue({ items, onEdit, onAccept, onUndoAccept, canAcc
       </header>
       <article
         className="draft-review-card"
-        onTouchStart={event => { touchStart.current = { x: event.touches[0].clientX, y: event.touches[0].clientY }; }}
+        onTouchStart={event => {
+          const touch = event.touches[0];
+          touchStart.current = touch ? { x: touch.clientX, y: touch.clientY } : null;
+        }}
         onTouchEnd={event => {
-          if (!touchStart.current) return;
-          const dx = event.changedTouches[0].clientX - touchStart.current.x;
-          const dy = event.changedTouches[0].clientY - touchStart.current.y;
+          const start = touchStart.current;
           touchStart.current = null;
+          const touch = event.changedTouches[0];
+          if (!start || !touch) return;
+          const dx = touch.clientX - start.x;
+          const dy = touch.clientY - start.y;
           if (Math.abs(dx) > 72 && Math.abs(dx) > Math.abs(dy) * 1.25) dx > 0 ? accept(current) : defer(current);
         }}
       >
