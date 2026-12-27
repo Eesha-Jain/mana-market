@@ -1,13 +1,13 @@
 import 'server-only';
 
 import type { SupabaseClient } from '@supabase/supabase-js';
-import type { MarketplaceConnection, MarketplacePlatform } from '@/types';
+import type { ExternalMarketplacePlatform, MarketplaceConnection } from '@/types';
 import { createAdminSupabase } from '@/lib/supabase/admin';
 
 export interface MarketplaceConnectionRow {
   id: string;
   user_id: string;
-  platform: MarketplacePlatform;
+  platform: ExternalMarketplacePlatform;
   access_token: string;
   refresh_token: string | null;
   token_expires_at: string | null;
@@ -29,7 +29,7 @@ function assertNoError(error: { message?: string } | null, operation: string): v
 export function rowToConnection(row: {
   id: string;
   user_id: string;
-  platform: MarketplacePlatform;
+  platform: ExternalMarketplacePlatform;
   token_expires_at: string | null;
   account_label: string | null;
   is_healthy: boolean;
@@ -69,7 +69,7 @@ export async function fetchConnections(
 /** Server-only — loads OAuth tokens via service role. */
 export async function fetchConnectionWithTokens(
   userId: string,
-  platform: MarketplacePlatform,
+  platform: ExternalMarketplacePlatform,
 ): Promise<MarketplaceConnectionRow | null> {
   const admin = createAdminSupabase();
   const { data, error } = await admin
@@ -90,7 +90,7 @@ export async function fetchConnectionWithTokens(
 /** Server-only — upsert tokens and metadata via service role. */
 export async function upsertConnection(
   userId: string,
-  platform: MarketplacePlatform,
+  platform: ExternalMarketplacePlatform,
   tokens: {
     accessToken: string;
     refreshToken?: string | null;
@@ -122,7 +122,7 @@ export async function upsertConnection(
 
 export async function markConnectionUnhealthy(
   userId: string,
-  platform: MarketplacePlatform,
+  platform: ExternalMarketplacePlatform,
 ): Promise<void> {
   const admin = createAdminSupabase();
   const { error } = await admin
@@ -136,7 +136,7 @@ export async function markConnectionUnhealthy(
 export async function deleteConnection(
   supabase: SupabaseClient,
   userId: string,
-  platform: MarketplacePlatform,
+  platform: ExternalMarketplacePlatform,
 ): Promise<void> {
   const { error } = await supabase
     .from('marketplace_connections')

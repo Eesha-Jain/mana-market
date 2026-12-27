@@ -18,6 +18,7 @@ export default function Page() {
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [confirm, setConfirm] = useState('');
+  const [upc, setUpc] = useState('');
   const [loading, setLoading] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
   const toast = useToast();
@@ -29,6 +30,10 @@ export default function Page() {
       toast.error(SUPABASE_SETUP_MSG, 12_000);
     }
   }, [toast]);
+
+  useEffect(() => {
+    setUpc(new URLSearchParams(window.location.search).get('upc')?.trim() ?? '');
+  }, []);
 
   const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();
@@ -71,7 +76,7 @@ export default function Page() {
       }
 
       toast.success('Account created');
-      router.push('/upload');
+      router.push(upc ? `/upload?upc=${encodeURIComponent(upc)}` : '/upload');
     } catch (err) {
       console.error('[register]', err);
       toast.error(err instanceof Error ? err.message : 'Registration failed. Please try again.');

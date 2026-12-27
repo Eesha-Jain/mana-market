@@ -65,7 +65,7 @@ function normalizeImageUrls(imageUrls: string[] | null | undefined): string[] {
 }
 
 function parseTargetPlatforms(raw: string[] | null | undefined): MarketplacePlatform[] {
-  const valid: MarketplacePlatform[] = ['ebay', 'tcgplayer', 'facebook'];
+  const valid: MarketplacePlatform[] = ['mana_market', 'ebay', 'tcgplayer', 'facebook'];
   return (raw ?? []).filter((p): p is MarketplacePlatform =>
     valid.includes(p as MarketplacePlatform),
   );

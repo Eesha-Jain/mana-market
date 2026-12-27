@@ -2,7 +2,7 @@
 
 import './page.css';
 
-import { useState, useRef, type DragEvent, type ChangeEvent, type ReactNode } from 'react';
+import { useEffect, useState, useRef, type DragEvent, type ChangeEvent, type ReactNode } from 'react';
 import { useRouter } from 'next/navigation';
 import { useInventory } from '@/contexts/InventoryContext';
 import { useToast } from '@/contexts/ToastContext';
@@ -121,6 +121,13 @@ export default function Page() {
   const [importSourceLabel, setImportSourceLabel] = useState('');
   const fileInputRef = useRef<HTMLInputElement>(null);
   const photoTabRef = useRef<PhotoScanTabHandle>(null);
+
+  useEffect(() => {
+    const upc = new URLSearchParams(window.location.search).get('upc')?.trim();
+    if (!upc) return;
+    setManualInput(upc);
+    setActiveTab('single');
+  }, []);
 
   const importingDrafts = !!draftImportProgress;
 

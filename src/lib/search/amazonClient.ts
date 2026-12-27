@@ -8,12 +8,17 @@ export interface AmazonProductData {
   description: string;
   imageUrls: string[];
   retailPrice: number | null;
+  upc?: string | null;
+  catalogSource?: 'amazon' | 'mtgjson';
   brand?: string;
   searchUrl?: string;
 }
 
 interface RainforestProduct {
   asin?: string;
+  upc?: string;
+  ean?: string;
+  gtin?: string;
   title?: string;
   description?: string;
   image?: string;
@@ -186,6 +191,8 @@ function mapProduct(product: RainforestProduct): AmazonProductData {
     description: product.description?.trim() || '',
     imageUrls: extractImages(product),
     retailPrice: extractPrice(product),
+    upc: product.upc ?? product.ean ?? product.gtin ?? null,
+    catalogSource: 'amazon',
     brand: product.brand,
     searchUrl: product.link,
   };
@@ -281,6 +288,8 @@ export async function searchAmazonCandidatesWithQueries(
   options: AmazonLookupOptions = {},
 ): Promise<{ query: string; candidates: AmazonProductData[] } | null> {
   const seen = new Set<string>();
+  const candidates: AmazonProductData[] = [];
+  const queryLabels: string[] = [];
   for (const raw of queries) {
     const query = raw?.trim();
     if (!query) continue;
@@ -288,10 +297,19 @@ export async function searchAmazonCandidatesWithQueries(
     if (seen.has(key)) continue;
     seen.add(key);
 
-    const candidates = await searchAmazonCandidates(query, limit, options);
-    if (candidates.length) return { query, candidates };
+    const found = await searchAmazonCandidates(query, limit, options);
+    if (!found.length) continue;
+    queryLabels.push(query);
+    candidates.push(...found);
   }
-  return null;
+  if (!candidates.length) return null;
+
+  const byIdentity = new Map<string, AmazonProductData>();
+  for (const candidate of candidates) {
+    const key = candidate.asin?.toLowerCase() || candidate.title.toLowerCase().trim();
+    if (!byIdentity.has(key)) byIdentity.set(key, candidate);
+  }
+  return { query: queryLabels.join(' '), candidates: [...byIdentity.values()] };
 }
 
 /** Search Amazon and return multiple candidates for ambiguous UPC/name matches. */

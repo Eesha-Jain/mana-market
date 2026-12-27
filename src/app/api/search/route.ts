@@ -1,5 +1,6 @@
 import { requireApiAuth } from '@/lib/auth/server';
 import { searchItem } from '@/lib/search/itemSearch';
+import { serverEnv } from '@/lib/env/server';
 
 export async function GET(request: Request) {
   const auth = await requireApiAuth(request);
@@ -21,7 +22,12 @@ export async function GET(request: Request) {
 
   try {
     const result = await searchItem(q, upc, sku, { forceRefresh, packType });
-    return Response.json(result);
+    const providerCooldownMs = upc
+      ? serverEnv('UPCITEMDB_API_KEY')
+        ? 2_000
+        : 10_000
+      : 150;
+    return Response.json({ ...result, providerCooldownMs });
   } catch (err) {
     console.error('[search]', err);
     const message = err instanceof Error ? err.message : 'Search failed';

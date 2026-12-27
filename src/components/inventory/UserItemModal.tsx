@@ -453,12 +453,12 @@ export function UserItemModal({
       const reason = result.reason || 'Product lookup is unavailable.';
       setLookupMessage(reason);
       toast.error(reason);
-      updateItem(item.id, { lookupStatus: LOOKUP_STATUS.NotFound });
+      updateItem(item.id, { lookupStatus: LOOKUP_STATUS.Unavailable });
     } catch (err) {
       const message = formatSchemaOrDbError(err, 'Lookup failed.');
       setLookupMessage(message);
       toast.error(message);
-      updateItem(item.id, { lookupStatus: LOOKUP_STATUS.NotFound });
+      updateItem(item.id, { lookupStatus: LOOKUP_STATUS.Unavailable });
     } finally {
       setRefreshing(false);
     }

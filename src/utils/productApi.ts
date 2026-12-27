@@ -3,11 +3,11 @@ import { getAccessToken } from '@/lib/supabase/client';
 import { fetchWithTimeout } from './fetchWithTimeout';
 
 export type BackendSearchResult =
-  | { type: 'found';     source: string; product: Product; missingFields?: string[]; imageCandidates?: ImageCandidate[] }
+  | { type: 'found';     source: string; product: Product; missingFields?: string[]; imageCandidates?: ImageCandidate[]; providerCooldownMs?: number }
   /** `reason` explains why no candidate was confident enough to auto-accept. */
-  | { type: 'ambiguous'; source: string; results: Product[]; reason?: string; missingFields?: string[]; imageCandidates?: ImageCandidate[] }
-  | { type: 'not_found'; query?: string; missingFields?: string[] }
-  | { type: 'unavailable'; reason: string };
+  | { type: 'ambiguous'; source: string; results: Product[]; reason?: string; missingFields?: string[]; imageCandidates?: ImageCandidate[]; providerCooldownMs?: number }
+  | { type: 'not_found'; query?: string; missingFields?: string[]; providerCooldownMs?: number }
+  | { type: 'unavailable'; reason: string; providerCooldownMs?: number };
 
 export interface SearchProductOptions {
   /** Bypass the server-side Amazon cache so a manual refresh returns new data. */

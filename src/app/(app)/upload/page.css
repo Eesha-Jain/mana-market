@@ -1,9 +1,10 @@
 .upload-card {
-  background: var(--surface);
+  background: var(--gradient-surface);
   border: 1px solid var(--border);
   border-radius: var(--radius-lg);
   overflow: hidden;
   margin-bottom: 28px;
+  box-shadow: 0 8px 26px rgba(0, 0, 0, .22), inset 0 1px rgba(255, 231, 179, .025);
 }
 
 .tab-content {
@@ -18,7 +19,7 @@
   display: flex;
   align-items: center;
   gap: 12px;
-  background: var(--surface);
+  background: var(--gradient-surface);
   border: 1px solid var(--border);
   border-radius: var(--radius);
   padding: 14px 18px;
@@ -67,6 +68,7 @@
 
 .single-input:focus {
   border-color: var(--gold);
+  box-shadow: 0 0 0 2px rgba(208, 173, 114, .08), 0 0 12px rgba(208, 173, 114, .12);
 }
 
 .bulk-textarea {
@@ -84,6 +86,7 @@
 
 .bulk-textarea:focus {
   border-color: var(--gold);
+  box-shadow: 0 0 0 2px rgba(208, 173, 114, .08), 0 0 12px rgba(208, 173, 114, .12);
 }
 
 .dropzone {
@@ -102,7 +105,8 @@
 .dropzone:hover,
 .dropzone--active {
   border-color: var(--gold);
-  background: var(--gold-subtle);
+  background: rgba(208, 173, 114, .07);
+  box-shadow: inset 0 0 24px rgba(208, 173, 114, .035), 0 0 12px rgba(208, 173, 114, .08);
 }
 
 .dropzone-icon {

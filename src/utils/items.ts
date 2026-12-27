@@ -43,7 +43,11 @@ export function hasCustomTitle(item: UserItemWithCatalog): boolean {
  */
 export function isDraftUnrecognizedLookupCandidate(item: UserItemWithCatalog): boolean {
   if (item.workflowStatus !== WORKFLOW_STATUS.Draft) return false;
-  if (!isItemNotFound(item) && !isItemAmbiguous(item)) return false;
+  if (
+    !isItemNotFound(item) &&
+    !isItemAmbiguous(item) &&
+    item.lookupStatus !== LOOKUP_STATUS.Unavailable
+  ) return false;
   if (hasCustomTitle(item)) return false;
   if (item.customDescription?.trim()) return false;
   if (item.userImageUrl?.trim()) return false;
@@ -184,6 +188,7 @@ export function isItemNeedsAction(item: UserItemWithCatalog): boolean {
   return (
     isItemAmbiguous(item) ||
     isItemNotFound(item) ||
+    item.lookupStatus === LOOKUP_STATUS.Unavailable ||
     isItemFoundMissingCondition(item)
   );
 }
@@ -197,22 +202,37 @@ export function isItemDraftReady(item: UserItemWithCatalog): boolean {
   );
 }
 
-/**
- * Next item the background processor should look up.
- *
- * Idle items are included even when they already carry a catalog row: importing
- * a UPC links whatever catalog row already existed without doing a lookup, so
- * those items would otherwise keep a stale match forever. Items explicitly
- * queued by the user are always included, which is how a bad match gets retried.
- */
+function sameBarcode(a: string | null | undefined, b: string | null | undefined): boolean {
+  const left = (a || '').replace(/\D/g, '');
+  const right = (b || '').replace(/\D/g, '');
+  if (!/^\d{8,14}$/.test(left) || !/^\d{8,14}$/.test(right)) return false;
+  return left.padStart(14, '0') === right.padStart(14, '0');
+}
+
+export function hasCatalogBarcodeMatch(item: UserItemWithCatalog): boolean {
+  return sameBarcode(item.originalUpc, item.catalog?.upc);
+}
+
+/** Reuse exact cached UPC matches; explicit user retries always bypass the cache. */
 export function findNextLookupCandidate(
   items: UserItemWithCatalog[],
   retryIds: ReadonlySet<string> = new Set(),
+  priorityIds: readonly string[] = [],
 ): UserItemWithCatalog | undefined {
-  return items.find(i => retryIds.has(i.id) || isItemIdle(i));
+  for (const id of priorityIds) {
+    const prioritized = items.find(item => item.id === id);
+    if (!prioritized) continue;
+    if (retryIds.has(id) || isItemIdle(prioritized)) return prioritized;
+  }
+
+  return items.find(item => {
+    if (retryIds.has(item.id)) return true;
+    if (!isItemIdle(item)) return false;
+    return !hasCatalogBarcodeMatch(item);
+  });
 }
 
-/** @deprecated Use findNextLookupCandidate — this skipped items with a catalog row. */
+/** @deprecated Use findNextLookupCandidate. */
 export function findNextIdleItem(items: UserItemWithCatalog[]): UserItemWithCatalog | undefined {
   return items.find(i => isItemIdle(i) && !i.catalog);
 }
@@ -244,9 +264,12 @@ export function getLookupStatusLabel(status: LookupStatus): string {
       return 'Multiple matches — select a product';
     case LOOKUP_STATUS.NotFound:
       return 'Not found online';
+    case LOOKUP_STATUS.Unavailable:
+      return 'Lookup unavailable — retry';
     case LOOKUP_STATUS.Idle:
+      return 'Queued for lookup';
     case LOOKUP_STATUS.Searching:
-      return 'Searching…';
+      return 'Searching now…';
     default:
       return status;
   }

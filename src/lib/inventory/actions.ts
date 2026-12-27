@@ -2,7 +2,7 @@
 
 import type {
   CatalogSnapshot,
-  MarketplacePlatform,
+  ExternalMarketplacePlatform,
   UserItem,
   UserItemWithCatalog,
   WorkflowStatus,
@@ -136,7 +136,7 @@ export async function fetchMarketplaceConnectionsAction(accessToken: string) {
 
 export async function disconnectMarketplaceAction(
   accessToken: string,
-  platform: MarketplacePlatform,
+  platform: ExternalMarketplacePlatform,
 ): Promise<void> {
   await withAuthenticatedClient(accessToken, (supabase, userId) =>
     connectionsDb.deleteConnection(supabase, userId, platform),

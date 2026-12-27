@@ -4,6 +4,7 @@ import './page.css';
 
 import { Suspense, useCallback, useEffect, useRef, useState } from 'react';
 import { useSearchParams } from 'next/navigation';
+import { Camera, CaseSensitive, DollarSign, Store, Tags } from 'lucide-react';
 import { useUserSettings } from '@/contexts/UserSettingsContext';
 import { useToast } from '@/contexts/ToastContext';
 import { TEXT_CASE_OPTIONS, applyTextCase, type TextCaseFormat } from '@/utils/settings';
@@ -23,8 +24,8 @@ import {
   type UserSettings,
 } from '@/utils/settings';
 import { TITLE_TEMPLATE_TOKENS, previewTitleTemplate } from '@/utils/titleTemplate';
-import type { MarketPricePreference, MarketplaceConnection, MarketplacePlatform, PricingMode } from '@/types';
-import { MARKETPLACE_LABELS, MARKETPLACE_PLATFORMS } from '@/types';
+import type { ExternalMarketplacePlatform, MarketPricePreference, MarketplaceConnection, PricingMode } from '@/types';
+import { CONNECTED_MARKETPLACE_PLATFORMS, MARKETPLACE_LABELS } from '@/types';
 import { formatPrice } from '@/utils/search';
 import { getAccessToken } from '@/lib/supabase/client';
 import {
@@ -130,7 +131,7 @@ function EbayDefaultsPanel({
   return (
     <section className="settings-panel">
       <div className="settings-panel-head">
-        <span className="settings-panel-icon" aria-hidden="true">🏷️</span>
+        <span className="settings-panel-icon" aria-hidden="true"><Tags /></span>
         <div>
           <h2 className="settings-panel-title">eBay listing defaults</h2>
           <p className="settings-panel-desc">
@@ -181,7 +182,7 @@ function SettingsPage() {
   const toast = useToast();
   const searchParams = useSearchParams();
   const [connections, setConnections] = useState<MarketplaceConnection[]>([]);
-  const [connecting, setConnecting] = useState<MarketplacePlatform | null>(null);
+  const [connecting, setConnecting] = useState<ExternalMarketplacePlatform | null>(null);
   const [guidedPlatform, setGuidedPlatform] = useState<'tcgplayer' | 'facebook' | null>(null);
   const [titleTemplateDraft, setTitleTemplateDraft] = useState<string | null>(null);
 
@@ -213,7 +214,7 @@ function SettingsPage() {
     }
   }, [searchParams, toast, loadConnections]);
 
-  const handleConnect = async (platform: MarketplacePlatform) => {
+  const handleConnect = async (platform: ExternalMarketplacePlatform) => {
     setConnecting(platform);
     try {
       const token = await getAccessToken();
@@ -251,7 +252,7 @@ function SettingsPage() {
     }
   };
 
-  const handleDisconnect = async (platform: MarketplacePlatform) => {
+  const handleDisconnect = async (platform: ExternalMarketplacePlatform) => {
     try {
       const token = await getAccessToken();
       if (!token) throw new Error('Not signed in');
@@ -263,7 +264,7 @@ function SettingsPage() {
     }
   };
 
-  const getConnectionStatus = (platform: MarketplacePlatform, connection?: MarketplaceConnection) => {
+  const getConnectionStatus = (platform: ExternalMarketplacePlatform, connection?: MarketplaceConnection) => {
     if (!connection) return 'Not connected';
     if (platform === 'ebay') {
       if (!connection.isHealthy) return 'Needs reconnect';
@@ -276,7 +277,7 @@ function SettingsPage() {
     return connection.accountLabel ? `Connected as ${connection.accountLabel}` : 'Connected';
   };
 
-  const getConnectLabel = (platform: MarketplacePlatform) => {
+  const getConnectLabel = (platform: ExternalMarketplacePlatform) => {
     if (platform === 'ebay') return 'Connect';
     if (platform === 'facebook') return 'Enable';
     return 'Set up';
@@ -357,7 +358,7 @@ function SettingsPage() {
       <div className="settings-layout">
         <section className="settings-panel">
           <div className="settings-panel-head">
-            <span className="settings-panel-icon" aria-hidden="true">Aa</span>
+            <span className="settings-panel-icon" aria-hidden="true"><CaseSensitive /></span>
             <div>
               <h2 className="settings-panel-title">Text capitalization</h2>
               <p className="settings-panel-desc">
@@ -432,7 +433,7 @@ function SettingsPage() {
 
         <section className="settings-panel">
           <div className="settings-panel-head">
-            <span className="settings-panel-icon" aria-hidden="true">$</span>
+            <span className="settings-panel-icon" aria-hidden="true"><DollarSign /></span>
             <div>
               <h2 className="settings-panel-title">Default pricing</h2>
               <p className="settings-panel-desc">
@@ -511,7 +512,7 @@ function SettingsPage() {
 
         <section className="settings-panel">
           <div className="settings-panel-head">
-            <span className="settings-panel-icon" aria-hidden="true">📷</span>
+            <span className="settings-panel-icon" aria-hidden="true"><Camera /></span>
             <div>
               <h2 className="settings-panel-title">Photo scan defaults</h2>
               <p className="settings-panel-desc">
@@ -547,7 +548,7 @@ function SettingsPage() {
 
         <section className="settings-panel">
           <div className="settings-panel-head">
-            <span className="settings-panel-icon" aria-hidden="true">🌐</span>
+            <span className="settings-panel-icon" aria-hidden="true"><Store /></span>
             <div>
               <h2 className="settings-panel-title">Connected marketplaces</h2>
               <p className="settings-panel-desc">
@@ -557,7 +558,7 @@ function SettingsPage() {
           </div>
 
           <div className="settings-marketplace-list">
-            {MARKETPLACE_PLATFORMS.map(platform => {
+            {CONNECTED_MARKETPLACE_PLATFORMS.map(platform => {
               const connection = connections.find(c => c.platform === platform);
               const isConnected = !!connection;
               return (

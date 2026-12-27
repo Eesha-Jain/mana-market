@@ -1,237 +1,111 @@
 'use client';
 
 import Image from 'next/image';
-import {
-  useCallback,
-  useEffect,
-  useRef,
-  useState,
-  type CSSProperties,
-  type ReactNode,
-} from 'react';
-import { createPortal } from 'react-dom';
+import Link from 'next/link';
+import { useRouter } from 'next/navigation';
+import { useState, type FormEvent } from 'react';
+import { ScanBarcode, Layers2, Zap } from 'lucide-react';
 import './DragonHeroScene.css';
 
-type DragonPhase = 'intro' | 'breathing' | 'revealed';
+export function DragonHeroScene() {
+  const router = useRouter();
+  const [upc, setUpc] = useState('');
 
-const DRAGON_HEAD_PATH = '/dragon-head-hero.png';
-
-interface DragonHeroSceneProps {
-  hero: ReactNode;
-  children: ReactNode;
-}
-
-function prefersReducedMotion(): boolean {
-  return window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-}
-
-function DragonFireBreath({ active }: { active: boolean }) {
-  const [mounted, setMounted] = useState(false);
-
-  useEffect(() => {
-    setMounted(true);
-  }, []);
-
-  if (!active || !mounted) return null;
-
-  return createPortal(
-    <div className="dragon-fire-overlay dragon-fire-overlay--active" aria-hidden="true">
-      <div className="dragon-fire-tongues" aria-hidden="true">
-        {Array.from({ length: 16 }, (_, i) => (
-          <span key={i} className={`dragon-fire-tongue dragon-fire-tongue--${i + 1}`} />
-        ))}
-      </div>
-
-      <div className="dragon-fire-heat-wave" />
-
-      <div className="dragon-fire-embers">
-        {Array.from({ length: 32 }, (_, i) => (
-          <span key={i} className={`dragon-fire-ember dragon-fire-ember--${i + 1}`} />
-        ))}
-      </div>
-    </div>,
-    document.body,
-  );
-}
-
-function DragonHeadArtwork({
-  className = '',
-  phase = 'intro',
-}: {
-  className?: string;
-  phase?: DragonPhase;
-}) {
-  const awake = phase === 'breathing';
+  const submitUpc = (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    const value = upc.trim();
+    if (!value) return;
+    router.push(`/register?upc=${encodeURIComponent(value)}`);
+  };
 
   return (
-    <div
-      className={`dragon-head-artwork-wrap dragon-head-artwork-wrap--${phase} ${className}`.trim()}
-      aria-hidden="true"
-    >
+    <main className="mystic-landing">
       <Image
-        src={DRAGON_HEAD_PATH}
+        src="/mystic-heroes.png"
         alt=""
         fill
         priority
         sizes="100vw"
-        className="dragon-head-photo"
-        draggable={false}
+        className="mystic-backdrop-image"
       />
-      <div className="dragon-head-vignette" />
-      <div
-        className={`dragon-head-throat-glow${awake ? ' dragon-head-throat-glow--active' : ''}`}
-        style={{ '--glow-intensity': awake ? 1 : 0.45 } as CSSProperties}
-      />
-      <div
-        className={`dragon-head-eye-glow dragon-head-eye-glow--left${awake ? ' dragon-head-eye-glow--active' : ''}`}
-      />
-      <div
-        className={`dragon-head-eye-glow dragon-head-eye-glow--right${awake ? ' dragon-head-eye-glow--active' : ''}`}
-      />
-    </div>
-  );
-}
+      <svg className="mystic-fog-defs" aria-hidden="true" focusable="false">
+        <filter id="mystic-edge-mist" x="-15%" y="-15%" width="130%" height="130%" colorInterpolationFilters="sRGB">
+          <feTurbulence type="fractalNoise" baseFrequency="0.011 0.04" numOctaves="3" seed="11" result="mist-noise" />
+          <feColorMatrix
+            in="mist-noise"
+            type="matrix"
+            values="0 0 0 0 .64 0 0 0 0 .7 0 0 0 0 .76 1 1 1 0 -1.24"
+          />
+          <feGaussianBlur stdDeviation="5" />
+        </filter>
+      </svg>
+      <div className="mystic-edge-fog" aria-hidden="true" />
+      <div className="mystic-vignette" aria-hidden="true" />
 
-export function DragonHeroScene({ hero, children }: DragonHeroSceneProps) {
-  const [phase, setPhase] = useState<DragonPhase>('intro');
-  const triggeredRef = useRef(false);
-  const isPinned = phase !== 'revealed';
+      <section className="mystic-title-area" aria-labelledby="mystic-title">
+        <h1 id="mystic-title">
+          <span className="mystic-title-first">
+            <span className="mystic-title-swash mystic-title-swash--left">M</span>AN
+            <span className="mystic-title-swash mystic-title-swash--right">A</span>
+          </span>
+          <span className="mystic-title-second">MARKET</span>
+        </h1>
+        <p className="mystic-subtitle" id="about">
+          Turn your Magic collection into listings.
+          <br />
+          Without the friction.
+        </p>
 
-  useEffect(() => {
-    if (prefersReducedMotion()) {
-      triggeredRef.current = true;
-      setPhase('revealed');
-    }
-  }, []);
-
-  const triggerFire = useCallback(() => {
-    if (triggeredRef.current || phase !== 'intro') return;
-    triggeredRef.current = true;
-    setPhase('breathing');
-  }, [phase]);
-
-  useEffect(() => {
-    if (phase !== 'breathing') return;
-    const timer = window.setTimeout(() => setPhase('revealed'), 2400);
-    return () => window.clearTimeout(timer);
-  }, [phase]);
-
-  useEffect(() => {
-    if (phase !== 'revealed') return;
-
-    const blockWheel = (e: Event) => e.preventDefault();
-
-    window.addEventListener('wheel', blockWheel, { passive: false });
-    window.addEventListener('touchmove', blockWheel, { passive: false });
-
-    const snap = () => {
-      window.scrollTo(0, 0);
-    };
-
-    requestAnimationFrame(() => requestAnimationFrame(snap));
-
-    const unlock = window.setTimeout(() => {
-      window.removeEventListener('wheel', blockWheel);
-      window.removeEventListener('touchmove', blockWheel);
-    }, 400);
-
-    return () => {
-      window.clearTimeout(unlock);
-      window.removeEventListener('wheel', blockWheel);
-      window.removeEventListener('touchmove', blockWheel);
-    };
-  }, [phase]);
-
-  useEffect(() => {
-    if (phase === 'breathing') {
-      const block = (e: Event) => e.preventDefault();
-      window.addEventListener('wheel', block, { passive: false });
-      window.addEventListener('touchmove', block, { passive: false });
-      return () => {
-        window.removeEventListener('wheel', block);
-        window.removeEventListener('touchmove', block);
-      };
-    }
-
-    if (phase !== 'intro') return;
-
-    const onWheel = (e: WheelEvent) => {
-      if (e.deltaY <= 0) return;
-      e.preventDefault();
-      triggerFire();
-    };
-
-    let touchStartY = 0;
-    const onTouchStart = (e: TouchEvent) => {
-      touchStartY = e.touches[0]?.clientY ?? 0;
-    };
-    const onTouchMove = (e: TouchEvent) => {
-      const y = e.touches[0]?.clientY ?? 0;
-      if (touchStartY - y > 30) {
-        e.preventDefault();
-        triggerFire();
-      }
-    };
-
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'ArrowDown' || e.key === ' ' || e.key === 'PageDown') {
-        e.preventDefault();
-        triggerFire();
-      }
-    };
-
-    window.addEventListener('wheel', onWheel, { passive: false });
-    window.addEventListener('touchstart', onTouchStart, { passive: true });
-    window.addEventListener('touchmove', onTouchMove, { passive: false });
-    window.addEventListener('keydown', onKeyDown);
-
-    return () => {
-      window.removeEventListener('wheel', onWheel);
-      window.removeEventListener('touchstart', onTouchStart);
-      window.removeEventListener('touchmove', onTouchMove);
-      window.removeEventListener('keydown', onKeyDown);
-    };
-  }, [phase, triggerFire]);
-
-  const contentVisible = phase === 'revealed';
-
-  return (
-    <div className={`home-page dragon-scene${contentVisible ? ' dragon-scene--revealed' : ''}`}>
-      <DragonFireBreath active={phase === 'breathing'} />
-
-      {isPinned && <div className="dragon-pin-spacer" aria-hidden="true" />}
-
-      <section
-        className={`dragon-stage dragon-scene-phase--${phase}${isPinned ? ' dragon-stage--pinned' : ''}`}
-        aria-label="Welcome"
-      >
-        <div className="dragon-head-scene">
-          <DragonHeadArtwork phase={phase} className="dragon-head-artwork" />
-          <div className={`dragon-mouth-content${phase === 'breathing' ? ' dragon-mouth-content--burning' : ''}`}>
-            {hero}
-          </div>
+        <div className="mystic-benefits" id="how-it-works">
+          <article className="mystic-benefit">
+            <ScanBarcode aria-hidden="true" />
+            <div>
+              <h2>Sell in Seconds</h2>
+              <p>Just enter a UPC code</p>
+            </div>
+          </article>
+          <article className="mystic-benefit">
+            <Layers2 aria-hidden="true" />
+            <div>
+              <h2>Pre-Filled Listings</h2>
+              <p>Details, images, and prices loaded automatically</p>
+            </div>
+          </article>
+          <article className="mystic-benefit">
+            <Zap aria-hidden="true" />
+            <div>
+              <h2>Reach More Buyers</h2>
+              <p>List across marketplaces from one workspace</p>
+            </div>
+          </article>
         </div>
 
-        {phase === 'intro' && (
-          <button
-            type="button"
-            className="home-scroll-hint"
-            onClick={triggerFire}
-            aria-label="Scroll down to explore features"
-          >
-            <span className="home-scroll-hint-text">Scroll to explore</span>
-            <span className="home-scroll-hint-arrow" aria-hidden="true">↓</span>
+        <form className="mystic-upc-form" onSubmit={submitUpc}>
+          <label className="mystic-upc-input-wrap">
+            <ScanBarcode aria-hidden="true" />
+            <span className="sr-only">UPC code</span>
+            <input
+              inputMode="numeric"
+              autoComplete="off"
+              name="upc"
+              placeholder="Enter UPC code (e.g. 195166211906)"
+              value={upc}
+              onChange={event => setUpc(event.target.value)}
+              required
+            />
+          </label>
+          <button className="mystic-upc-submit" type="submit">
+            List It <span aria-hidden="true">→</span>
           </button>
-        )}
+        </form>
+
+        <p className="mystic-browse-prompt">
+          <span aria-hidden="true" />
+          <Link href="/browse">Or browse our marketplace</Link>
+          <span aria-hidden="true" />
+        </p>
       </section>
 
-      <div
-        id="home-content"
-        className={`home-content-reveal${contentVisible ? ' home-content-reveal--visible' : ''}`}
-        aria-hidden={!contentVisible}
-      >
-        {children}
-      </div>
-    </div>
+    </main>
   );
 }

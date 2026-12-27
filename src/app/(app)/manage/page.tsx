@@ -37,6 +37,7 @@ import {
 import { TabBar } from '@/components/ui/TabBar';
 import { ConfirmDialog } from '@/components/ui/ConfirmDialog';
 import { InventoryItemsView } from '@/components/inventory/InventoryItemsView';
+import { DraftReviewQueue } from '@/components/inventory/DraftReviewQueue';
 import { InventoryViewToggle } from '@/components/inventory/InventoryViewToggle';
 import type { InventorySortDir, InventorySortField } from '@/components/inventory/InventoryTable';
 import { TagFilter, type TagFilterValue } from '@/components/inventory/TagFilter';
@@ -74,7 +75,8 @@ type ConfirmState =
   | { kind: 'list-platforms' }
   | { kind: 'delist-sold' };
 
-const PAGE_SIZE = 50;
+const TABLE_PAGE_SIZE = 50;
+const CARD_PAGE_SIZE = 5;
 const ICON_SIZE = 16;
 
 const MANAGE_TAB_DEFS: {
@@ -190,13 +192,21 @@ export default function ManagePage() {
 }
 
 function ManagePageInner() {
-  const { items, updateItem, removeItem, refreshItems, requestLookupRetry, isLoading } =
-    useInventory();
+  const {
+    items,
+    updateItem,
+    removeItem,
+    refreshItems,
+    requestLookupRetry,
+    prioritizeLookup,
+    isLoading,
+  } = useInventory();
   const { getTagIdsForItem } = useTags();
   const toast = useToast();
   const router = useRouter();
   const searchParams = useSearchParams();
   const { viewMode, setViewMode } = useInventoryViewMode();
+  const pageSize = viewMode === 'cards' ? CARD_PAGE_SIZE : TABLE_PAGE_SIZE;
 
   const [activeTab, setActiveTab] = useState<ManageTab>(() => parseTab(searchParams.get('tab')));
   const [liveFilter, setLiveFilter] = useState<LiveFilter>(() =>
@@ -217,6 +227,7 @@ function ManagePageInner() {
   const [selectAllOffer, setSelectAllOffer] = useState(false);
   const [page, setPage] = useState(1);
   const [selectedItem, setSelectedItem] = useState<UserItemWithCatalog | null>(null);
+  const [draftReviewMode, setDraftReviewMode] = useState(false);
   const [exportOpen, setExportOpen] = useState(false);
   const [busy, setBusy] = useState(false);
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
@@ -272,12 +283,12 @@ function ManagePageInner() {
     return [...matched].sort((a, b) => compareItems(a, b, sortField, sortDir));
   }, [tabItems, searchQuery, sortField, sortDir, needsAttentionOnly, tagFilter, getTagIdsForItem]);
 
-  const totalPages = Math.max(1, Math.ceil(filteredItems.length / PAGE_SIZE));
+  const totalPages = Math.max(1, Math.ceil(filteredItems.length / pageSize));
   const safePage = Math.min(page, totalPages);
   const pageItems = useMemo(() => {
-    const start = (safePage - 1) * PAGE_SIZE;
-    return filteredItems.slice(start, start + PAGE_SIZE);
-  }, [filteredItems, safePage]);
+    const start = (safePage - 1) * pageSize;
+    return filteredItems.slice(start, start + pageSize);
+  }, [filteredItems, safePage, pageSize]);
 
   /** Count for the active tab only (not whole inventory). */
   const needsAttentionCount = useMemo(
@@ -304,6 +315,16 @@ function ManagePageInner() {
         i =>
           i.lookupStatus === LOOKUP_STATUS.Idle || i.lookupStatus === LOOKUP_STATUS.Searching,
       ).length,
+    [items],
+  );
+
+  const noResultItems = useMemo(
+    () =>
+      items.filter(
+        item =>
+          item.lookupStatus === LOOKUP_STATUS.NotFound ||
+          item.lookupStatus === LOOKUP_STATUS.Unavailable,
+      ),
     [items],
   );
 
@@ -339,7 +360,7 @@ function ManagePageInner() {
   useEffect(() => {
     setPage(1);
     setSelectAllOffer(false);
-  }, [activeTab, liveFilter, searchQuery, sortField, sortDir, needsAttentionOnly, tagFilter]);
+  }, [activeTab, liveFilter, searchQuery, sortField, sortDir, needsAttentionOnly, tagFilter, viewMode]);
 
   useEffect(() => {
     setSelectAllOffer(false);
@@ -559,18 +580,36 @@ function ManagePageInner() {
     clearSelection();
   };
 
+  const handleLookupAllItems = () => {
+    if (!items.length) return;
+    requestLookupRetry(items.map(item => item.id));
+    toast.info(`Queued a fresh lookup for all ${items.length} inventory items.`);
+  };
+
+  const handleLookupNoResultItems = () => {
+    if (!noResultItems.length) return;
+    requestLookupRetry(noResultItems.map(item => item.id));
+    toast.info(`Queued a fresh lookup for ${noResultItems.length} items without a result.`);
+  };
+
   const handleLookupUnrecognizedDrafts = () => {
     if (!draftLookupRetryCandidates.length) return;
     requestLookupRetry(draftLookupRetryCandidates.map(i => i.id));
     toast.info(
-      `Looking up ${draftLookupRetryCandidates.length} unrecognized draft${
+      `Retrying lookup for ${draftLookupRetryCandidates.length} draft${
         draftLookupRetryCandidates.length !== 1 ? 's' : ''
       } again…`,
     );
   };
 
   const handleOpenItem = (item: UserItemWithCatalog) => {
+    prioritizeLookup(item.id);
     setSelectedItem(item);
+  };
+
+  const handleReviewAccept = (item: UserItemWithCatalog) => {
+    if (!hasConfirmedListingPrice(item.price)) return;
+    updateItem(item.id, { workflowStatus: WORKFLOW_STATUS.Reviewed });
   };
 
   const modalReadOnly =
@@ -648,6 +687,7 @@ function ManagePageInner() {
   const listTargets = selectedTabItems.length ? selectedTabItems : readyItems;
   const guidedOnlyPlatforms = selectedPlatforms.every(p => p === 'facebook' || p === 'tcgplayer');
   const hasEbayPlatform = selectedPlatforms.includes('ebay');
+  const hasManaMarketPlatform = selectedPlatforms.includes('mana_market');
 
   const handleListSelected = async () => {
     const targets = listTargets;
@@ -682,6 +722,8 @@ function ManagePageInner() {
           );
         } else if (hasEbayPlatform) {
           toast.success(`Listed ${listed} item(s) on selected platforms`);
+        } else if (hasManaMarketPlatform) {
+          toast.success(`Published ${listed} item(s) on Mana Market`);
         } else {
           toast.success(`Processed ${listed} item(s) on selected platforms`);
         }
@@ -829,6 +871,12 @@ function ManagePageInner() {
       ? `${pricedDrafts.length} priced — queue for export when ready`
       : 'Confirm prices, then queue or move to Reviewed';
 
+  useEffect(() => {
+    if (activeTab === 'draft' && window.matchMedia('(max-width: 720px)').matches) {
+      setDraftReviewMode(true);
+    }
+  }, [activeTab]);
+
   const reviewedNextStep =
     selectedTabItems.length > 0
       ? 'Queue selected, or queue the whole batch'
@@ -954,10 +1002,46 @@ function ManagePageInner() {
         </div>
       </div>
 
+      <div className="manage-lookup-toolbar organic-panel">
+        <span className="text-muted-sm">
+          Run the lookup pipeline again for selected items, previous misses, or the full inventory.
+        </span>
+        <div className="manage-lookup-toolbar-actions">
+          <button
+            type="button"
+            className="btn-ghost"
+            onClick={handleLookupAgain}
+            disabled={!selectedTabItems.length || isLoading}
+          >
+            <RefreshCw size={ICON_SIZE} strokeWidth={2} aria-hidden="true" />
+            Look up selected ({selectedTabItems.length})
+          </button>
+          <button
+            type="button"
+            className="btn-secondary"
+            onClick={handleLookupAllItems}
+            disabled={!items.length || isLoading}
+          >
+            <RefreshCw size={ICON_SIZE} strokeWidth={2} aria-hidden="true" />
+            Look up all ({items.length})
+          </button>
+          <button
+            type="button"
+            className="btn-ghost"
+            onClick={handleLookupNoResultItems}
+            disabled={!noResultItems.length || isLoading}
+            title="Retry items whose last lookup found no match or had a provider error"
+          >
+            <RefreshCw size={ICON_SIZE} strokeWidth={2} aria-hidden="true" />
+            Retry no-result items ({noResultItems.length})
+          </button>
+        </div>
+      </div>
+
       {!isLoading && pendingLookupCount > 0 && (
         <p className="text-muted-sm manage-lookup-status" role="status">
-          Looking up {pendingLookupCount} item{pendingLookupCount !== 1 ? 's' : ''} in the
-          background…
+          {pendingLookupCount} lookup{pendingLookupCount !== 1 ? 's' : ''} queued or active in
+          the background…
         </p>
       )}
 
@@ -1070,12 +1154,19 @@ function ManagePageInner() {
               <BulkTagSelect selectedItemIds={[...selectedIds]} />
             </div>
             <div className="manage-action-right">
+              <button
+                type="button"
+                className={draftReviewMode ? 'btn-secondary' : 'btn-primary'}
+                onClick={() => setDraftReviewMode(value => !value)}
+              >
+                {draftReviewMode ? 'Switch to list' : 'Start reviewing'}
+              </button>
               {draftLookupRetryCandidates.length > 0 && (
                 <button
                   type="button"
                   className="btn-ghost"
                   onClick={handleLookupUnrecognizedDrafts}
-                  title="Re-run Amazon / UPC lookup for drafts that were not recognized and have not been customized"
+                  title="Retry lookup for drafts that were not recognized or had a provider error"
                 >
                   <RefreshCw size={ICON_SIZE} strokeWidth={2} aria-hidden="true" />
                   Look up unrecognized ({draftLookupRetryCandidates.length})
@@ -1129,16 +1220,6 @@ function ManagePageInner() {
               <BulkTagSelect selectedItemIds={[...selectedIds]} />
             </div>
             <div className="manage-action-right">
-              <button
-                type="button"
-                className="btn-ghost"
-                onClick={handleLookupAgain}
-                disabled={!selectedTabItems.length}
-                title="Re-run the online lookup and repricing for the selected items"
-              >
-                <RefreshCw size={ICON_SIZE} strokeWidth={2} aria-hidden="true" />
-                Look up again
-              </button>
               <button
                 type="button"
                 className="btn-secondary"
@@ -1317,7 +1398,17 @@ function ManagePageInner() {
         </div>
       )}
 
-      {showList && (
+      {activeTab === 'draft' && draftReviewMode && filteredItems.length > 0 && (
+        <DraftReviewQueue
+          items={filteredItems}
+          onEdit={handleOpenItem}
+          onAccept={handleReviewAccept}
+          onUndoAccept={item => updateItem(item.id, { workflowStatus: WORKFLOW_STATUS.Draft })}
+          canAccept={item => hasConfirmedListingPrice(item.price)}
+        />
+      )}
+
+      {showList && !(activeTab === 'draft' && draftReviewMode) && (
         <>
           <InventoryItemsView
             items={pageItems}
@@ -1333,11 +1424,11 @@ function ManagePageInner() {
             sortDir={sortDir}
             onSortChange={handleSortChange}
           />
-          {filteredItems.length > PAGE_SIZE && (
+          {filteredItems.length > pageSize && (
             <div className="manage-pagination">
               <span className="text-muted-sm">
-                Showing {(safePage - 1) * PAGE_SIZE + 1}–
-                {Math.min(safePage * PAGE_SIZE, filteredItems.length)} of {filteredItems.length}
+                Showing {(safePage - 1) * pageSize + 1}–
+                {Math.min(safePage * pageSize, filteredItems.length)} of {filteredItems.length}
               </span>
               <div className="manage-pagination-controls">
                 <button

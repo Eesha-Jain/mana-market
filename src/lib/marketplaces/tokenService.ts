@@ -1,6 +1,6 @@
 import 'server-only';
 
-import type { MarketplacePlatform } from '@/types';
+import type { ExternalMarketplacePlatform } from '@/types';
 import * as connectionsDb from '@/lib/db/marketplaceConnections';
 import { isGuidedConnection, GUIDED_CONNECTION_TOKEN } from '@/lib/marketplaces/constants';
 import { refreshEbayAccessToken } from '@/lib/marketplaces/ebay/oauth';
@@ -9,7 +9,7 @@ const REFRESH_BUFFER_MS = 5 * 60 * 1000;
 
 export async function getValidMarketplaceToken(
   userId: string,
-  platform: MarketplacePlatform,
+  platform: ExternalMarketplacePlatform,
 ): Promise<string | null> {
   const connection = await connectionsDb.fetchConnectionWithTokens(userId, platform);
   if (!connection) return null;

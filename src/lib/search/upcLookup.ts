@@ -54,6 +54,11 @@ export interface UpcData {
   storeOffers: UpcStoreOffer[];
 }
 
+export type UpcLookupResult =
+  | { type: 'found'; data: UpcData }
+  | { type: 'not_found' }
+  | { type: 'unavailable'; reason: string };
+
 /**
  * UPC Item DB reports condition free-form ("New", "new", "Brand New", "Used").
  * Blank is treated as new — most shopping-info rows are retail listings.
@@ -144,7 +149,9 @@ function dedupeExactOffers(offers: UpcStoreOffer[]): UpcStoreOffer[] {
   return out;
 }
 
-async function fetchUpcLookup(upc: string): Promise<{ items?: UpcItem[] } | null> {
+async function fetchUpcLookup(
+  upc: string,
+): Promise<{ type: 'response'; data: { items?: UpcItem[] } } | { type: 'unavailable'; reason: string }> {
   const apiKey = serverEnv('UPCITEMDB_API_KEY');
   // Paid plans use /prod/v1 with user_key; free trial returns a subset of shopping-info rows.
   const url = apiKey
@@ -157,35 +164,45 @@ async function fetchUpcLookup(upc: string): Promise<{ items?: UpcItem[] } | null
     headers.key_type = '3scale';
   }
 
-  const res = await fetch(url, { headers });
-  if (!res.ok) return null;
-  return (await res.json()) as { items?: UpcItem[] };
+  try {
+    const res = await fetch(url, { headers, signal: AbortSignal.timeout(8_000) });
+    if (!res.ok) {
+      return { type: 'unavailable', reason: `UPC catalog returned HTTP ${res.status}` };
+    }
+    return { type: 'response', data: (await res.json()) as { items?: UpcItem[] } };
+  } catch (error) {
+    const reason = error instanceof Error ? error.message : 'UPC catalog request failed';
+    return { type: 'unavailable', reason };
+  }
 }
 
-export async function lookupUPC(upc: string): Promise<UpcData | null> {
-  if (!upc || !/^\d{8,14}$/.test(upc)) return null;
-  try {
-    const data = await fetchUpcLookup(upc);
-    if (!data?.items?.length) return null;
-    const item = data.items[0]!;
+export async function lookupUPC(upc: string): Promise<UpcLookupResult> {
+  if (!upc || !/^\d{8,14}$/.test(upc)) return { type: 'not_found' };
+  const response = await fetchUpcLookup(upc);
+  if (response.type === 'unavailable') return response;
+  const data = response.data;
+  if (!data.items?.length) return { type: 'not_found' };
+  const item = data.items[0]!;
 
-    const allOffers = dedupeExactOffers(
-      sortStoreOffers(
-        (item.offers || [])
-          .map((offer, index) => normalizeStoreOffer(offer, index))
-          .filter((o): o is UpcStoreOffer => o != null),
-      ),
-    );
+  const allOffers = dedupeExactOffers(
+    sortStoreOffers(
+      (item.offers || [])
+        .map((offer, index) => normalizeStoreOffer(offer, index))
+        .filter((o): o is UpcStoreOffer => o != null),
+    ),
+  );
 
-    // Used and out-of-stock rows would drag the reference price below retail.
-    const sellable = allOffers.filter(
-      o => isNewCondition(o.condition) && isPurchasable(o.availability),
-    );
-    const storeOffers = sellable.length ? sellable : allOffers;
+  // Used and out-of-stock rows would drag the reference price below retail.
+  const sellable = allOffers.filter(
+    o => isNewCondition(o.condition) && isPurchasable(o.availability),
+  );
+  const storeOffers = sellable.length ? sellable : allOffers;
 
-    const offerSummary = summarizePrices(storeOffers.map(o => o.price));
+  const offerSummary = summarizePrices(storeOffers.map(o => o.price));
 
-    return {
+  return {
+    type: 'found',
+    data: {
       title: item.title || null,
       description: item.description || '',
       brand: item.brand || '',
@@ -196,8 +213,6 @@ export async function lookupUPC(upc: string): Promise<UpcData | null> {
       avgOfferPrice: offerSummary?.price ?? null,
       offerSummary,
       storeOffers,
-    };
-  } catch {
-    return null;
-  }
+    },
+  };
 }

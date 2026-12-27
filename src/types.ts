@@ -85,6 +85,7 @@ export const LOOKUP_STATUS = {
   Found: 'found',
   Ambiguous: 'ambiguous',
   NotFound: 'not_found',
+  Unavailable: 'unavailable',
 } as const;
 
 export type LookupStatus = (typeof LOOKUP_STATUS)[keyof typeof LOOKUP_STATUS];
@@ -146,15 +147,24 @@ export interface CatalogItem {
 
 // ── Marketplaces ─────────────────────────────────────────────────────────────
 
-export type MarketplacePlatform = 'ebay' | 'tcgplayer' | 'facebook';
+export type ExternalMarketplacePlatform = 'ebay' | 'tcgplayer' | 'facebook';
+export type MarketplacePlatform = ExternalMarketplacePlatform | 'mana_market';
 
 export const MARKETPLACE_PLATFORMS: MarketplacePlatform[] = [
+  'mana_market',
+  'ebay',
+  'tcgplayer',
+  'facebook',
+];
+
+export const CONNECTED_MARKETPLACE_PLATFORMS: ExternalMarketplacePlatform[] = [
   'ebay',
   'tcgplayer',
   'facebook',
 ];
 
 export const MARKETPLACE_LABELS: Record<MarketplacePlatform, string> = {
+  mana_market: 'Mana Market',
   ebay: 'eBay',
   tcgplayer: 'TCGPlayer',
   facebook: 'Facebook Marketplace',
@@ -181,7 +191,7 @@ export type MarketplaceListings = Partial<Record<MarketplacePlatform, Marketplac
 export interface MarketplaceConnection {
   id: string;
   userId: string;
-  platform: MarketplacePlatform;
+  platform: ExternalMarketplacePlatform;
   connectedAt: string;
   expiresAt: string | null;
   accountLabel: string | null;

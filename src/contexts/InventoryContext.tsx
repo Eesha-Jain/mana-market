@@ -69,8 +69,13 @@ interface InventoryContextType {
   getItemsByWorkflow: (status: WorkflowStatus) => UserItemWithCatalog[];
   /** Ids queued for a forced re-lookup, even if they already have a match. */
   lookupRetryIds: ReadonlySet<string>;
+  /** User-prioritized lookup ids, in queue order. */
+  lookupPriorityIds: readonly string[];
   /** Queue an item for a fresh online lookup that ignores its current match. */
   requestLookupRetry: (id: string | string[]) => void;
+  /** Move a queued or unresolved item to the front when the user opens it. */
+  prioritizeLookup: (id: string) => void;
+  clearLookupPriority: (id: string) => void;
   clearLookupRetry: (id: string) => void;
   /** Latest in-memory item snapshot (avoids stale closures in background workers). */
   getItemSnapshot: (id: string) => UserItemWithCatalog | undefined;
@@ -93,7 +98,11 @@ export function InventoryProvider({ children }: { children: ReactNode }) {
   const itemsRef = useRef(items);
   itemsRef.current = items;
   const syncTimersRef = useRef<Map<string, ReturnType<typeof setTimeout>>>(new Map());
+  // Keep the first inventory snapshot for this signed-in user for the lifetime
+  // of the app shell. Route changes must not trigger another full DB read.
+  const loadedUserIdRef = useRef<string | null>(null);
   const [lookupRetryIds, setLookupRetryIds] = useState<Set<string>>(new Set());
+  const [lookupPriorityIds, setLookupPriorityIds] = useState<string[]>([]);
 
   const dispatchItems = useCallback((action: Action) => {
     setItems(prev => {
@@ -128,14 +137,19 @@ export function InventoryProvider({ children }: { children: ReactNode }) {
 
   useEffect(() => {
     if (!user) {
+      loadedUserIdRef.current = null;
+      setLookupRetryIds(new Set());
+      setLookupPriorityIds([]);
       dispatchItems({ type: 'CLEAR_ITEMS' });
       setIsLoading(false);
       return;
     }
+    if (loadedUserIdRef.current === user.id) return;
+    loadedUserIdRef.current = user.id;
     void refreshItems();
     // Intentionally keyed on user id so a new object identity for the same user
     // does not refetch the whole inventory.
-  }, [user, dispatchItems, refreshItems]);
+  }, [user?.id, dispatchItems, refreshItems]);
 
   useEffect(() => {
     const timers = syncTimersRef.current;
@@ -276,8 +290,9 @@ export function InventoryProvider({ children }: { children: ReactNode }) {
 
   const requestLookupRetry = useCallback(
     (id: string | string[]) => {
-      const ids = Array.isArray(id) ? id : [id];
+      const ids = [...new Set(Array.isArray(id) ? id : [id])];
       if (!ids.length) return;
+      setLookupPriorityIds(prev => [...ids, ...prev.filter(value => !ids.includes(value))]);
       setLookupRetryIds(prev => {
         const next = new Set(prev);
         for (const value of ids) next.add(value);
@@ -293,6 +308,36 @@ export function InventoryProvider({ children }: { children: ReactNode }) {
     },
     [dispatchItems],
   );
+
+  const prioritizeLookup = useCallback(
+    (id: string) => {
+      const item = itemsRef.current.find(candidate => candidate.id === id);
+      if (!item) return;
+
+      if (
+        item.lookupStatus === LOOKUP_STATUS.NotFound ||
+        item.lookupStatus === LOOKUP_STATUS.Unavailable ||
+        item.lookupStatus === LOOKUP_STATUS.Ambiguous
+      ) {
+        setLookupRetryIds(prev => new Set(prev).add(id));
+        dispatchItems({
+          type: 'UPDATE_ITEM',
+          id,
+          updates: { lookupStatus: LOOKUP_STATUS.Idle },
+        });
+      } else if (item.lookupStatus !== LOOKUP_STATUS.Idle) {
+        // An active lookup is already ahead of every queued item.
+        return;
+      }
+
+      setLookupPriorityIds(prev => [id, ...prev.filter(value => value !== id)]);
+    },
+    [dispatchItems],
+  );
+
+  const clearLookupPriority = useCallback((id: string) => {
+    setLookupPriorityIds(prev => prev.filter(value => value !== id));
+  }, []);
 
   const clearLookupRetry = useCallback((id: string) => {
     setLookupRetryIds(prev => {
@@ -323,7 +368,10 @@ export function InventoryProvider({ children }: { children: ReactNode }) {
         refreshItems,
         getItemsByWorkflow,
         lookupRetryIds,
+        lookupPriorityIds,
         requestLookupRetry,
+        prioritizeLookup,
+        clearLookupPriority,
         clearLookupRetry,
         getItemSnapshot,
       }}

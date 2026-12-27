@@ -15,6 +15,7 @@ export function ItemStatusBadge({ status, hasCondition }: ItemStatusBadgeProps) 
     },
     [ITEM_STATUS.Ambiguous]: { label: 'Ambiguous', cls: 'badge--yellow' },
     [ITEM_STATUS.NotFound]: { label: 'Not Found', cls: 'badge--red' },
+    [ITEM_STATUS.Unavailable]: { label: 'Lookup unavailable', cls: 'badge--gray' },
   };
   const { label, cls } = map[status] ?? { label: status, cls: 'badge--gray' };
   return <span className={`badge ${cls}`}>{label}</span>;

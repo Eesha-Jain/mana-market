@@ -1,6 +1,6 @@
 'use server';
 
-import type { MarketplacePlatform, MarketplaceListings, UserItem } from '@/types';
+import type { ExternalMarketplacePlatform, MarketplacePlatform, MarketplaceListings, UserItem } from '@/types';
 import { WORKFLOW_STATUS } from '@/types';
 import { withAuthenticatedClient } from '@/lib/auth/server';
 import * as userItemsDb from '@/lib/db/userItems';
@@ -13,7 +13,7 @@ import { GUIDED_CONNECTION_TOKEN } from '@/lib/marketplaces/constants';
 
 async function resolveAdapterToken(
   userId: string,
-  platform: MarketplacePlatform,
+  platform: ExternalMarketplacePlatform,
 ): Promise<string | null> {
   const connection = await connectionsDb.fetchConnectionWithTokens(userId, platform);
   if (!connection) return null;
@@ -41,8 +41,26 @@ export async function listOnMarketplaceAction(
   return withAuthenticatedClient(accessToken, async (supabase, userId) => {
     const item = await userItemsDb.fetchUserItem(supabase, userId, userItemId);
     if (!item) throw new Error('Item not found');
-    if (item.workflowStatus !== WORKFLOW_STATUS.Ready) {
+    if (item.workflowStatus !== WORKFLOW_STATUS.Ready && item.workflowStatus !== WORKFLOW_STATUS.Listed) {
       throw new Error('Item must be Ready to export before listing');
+    }
+    if (item.marketplaceListings[platform]?.status === 'active') {
+      throw new Error(`This item is already active on ${platform === 'mana_market' ? 'Mana Market' : platform}`);
+    }
+
+    if (platform === 'mana_market') {
+      const updated: UserItem = {
+        ...item,
+        marketplaceListings: {
+          ...item.marketplaceListings,
+          mana_market: { status: 'active', listedAt: new Date().toISOString() },
+        },
+        workflowStatus: WORKFLOW_STATUS.Listed,
+        targetPlatforms: [...new Set([...item.targetPlatforms, 'mana_market'])],
+        updatedAt: new Date().toISOString(),
+      };
+      await userItemsDb.updateUserItem(supabase, updated, userId);
+      return updated;
     }
 
     const connection = await connectionsDb.fetchConnectionWithTokens(userId, platform);
@@ -91,6 +109,7 @@ export async function syncMarketplaceStatusAction(
     let anySold = false;
 
     for (const platform of Object.keys(marketplaceListings) as MarketplacePlatform[]) {
+      if (platform === 'mana_market') continue;
       const listing = marketplaceListings[platform];
       if (!listing) continue;
 
@@ -141,6 +160,7 @@ export async function delistFromOtherPlatformsAction(
     const marketplaceListings: MarketplaceListings = { ...item.marketplaceListings };
 
     for (const platform of Object.keys(marketplaceListings) as MarketplacePlatform[]) {
+      if (platform === 'mana_market') continue;
       if (platform === soldOnPlatform) continue;
       const listing = marketplaceListings[platform];
       if (!listing || listing.status !== 'active') continue;
@@ -164,6 +184,31 @@ export async function delistFromOtherPlatformsAction(
 
     await userItemsDb.updateUserItem(supabase, updated, userId);
     return updated;
+  });
+}
+
+export async function markManaMarketListingSoldAction(
+  accessToken: string,
+  userItemId: string,
+): Promise<UserItem> {
+  return withAuthenticatedClient(accessToken, async (supabase, userId) => {
+    const item = await userItemsDb.fetchUserItem(supabase, userId, userItemId);
+    if (!item) throw new Error('Item not found');
+    if (item.marketplaceListings.mana_market?.status !== 'active') {
+      throw new Error('This item is not active on Mana Market');
+    }
+
+    const updated: UserItem = {
+      ...item,
+      marketplaceListings: {
+        ...item.marketplaceListings,
+        mana_market: { ...item.marketplaceListings.mana_market, status: 'sold' },
+      },
+      workflowStatus: WORKFLOW_STATUS.Sold,
+      updatedAt: new Date().toISOString(),
+    };
+    await userItemsDb.updateUserItem(supabase, updated, userId);
+    return delistFromOtherPlatformsAction(accessToken, userItemId, 'mana_market');
   });
 }
 

@@ -29,6 +29,7 @@ import {
   inferProductTypeFromText,
   packQuantityFromTitle,
 } from '@/utils/productType';
+import { getMtgJsonSealedProducts } from '@/lib/search/mtgJsonCatalog';
 
 function uniqueUrls(urls: (string | null | undefined)[]): string[] {
   const seen = new Set<string>();
@@ -224,7 +225,10 @@ function productFromAmazon(
     description: amazon.description || upcData?.description,
     brand: amazon.brand || upcData?.brand,
     imageUrls: amazon.imageUrls,
-    upc: upc || upcData?.upc,
+    upc:
+      !upc || !amazon.upc || canonicalBarcode(amazon.upc) === canonicalBarcode(upc)
+        ? amazon.upc
+        : undefined,
     asin: amazon.asin,
     amazonPrice: amazon.retailPrice,
     amazonUrl: amazon.searchUrl,
@@ -232,6 +236,12 @@ function productFromAmazon(
     ebay,
     query: searchLabel,
   });
+}
+
+function canonicalBarcode(value: string | null | undefined): string | null {
+  const digits = (value || '').replace(/\D/g, '');
+  if (!/^\d{8,14}$/.test(digits)) return null;
+  return digits.padStart(14, '0');
 }
 
 /** Prefer barcode/title queries that best identify the sold product on Amazon. */
@@ -356,41 +366,78 @@ export async function searchItem(
   const searchLabel = title || skuTerm || upc || '';
   const amazonOptions: AmazonLookupOptions = { forceRefresh: options.forceRefresh };
 
-  const upcData = upc ? await lookupUPC(upc) : null;
+  const [upcResult, initialSearch] = await Promise.all([
+    upc ? lookupUPC(upc) : Promise.resolve(null),
+    searchAmazonCandidatesWithQueries(
+      amazonQueryCandidates({ upc, title, sku: skuTerm }),
+      5,
+      amazonOptions,
+    ),
+  ]);
+  const upcData = upcResult?.type === 'found' ? upcResult.data : null;
 
   // What the user asked for drives every accuracy check below.
   const intentText = [title, options.packType, upcData?.title].filter(Boolean).join(' ');
   const expectedType = options.packType?.trim() || inferProductTypeFromText(intentText);
   const expectedQuantity = packQuantityFromTitle(intentText);
+  const initialEbay = await resolveEbayComps(
+    title || upcData?.title || skuTerm || upc || '',
+    expectedQuantity,
+    amazonOptions,
+  );
 
-  const amazonQueries = amazonQueryCandidates({
-    upc,
-    title,
-    upcTitle: upcData?.title,
-    sku: skuTerm,
-  });
-
-  const compQuery = title || upcData?.title || skuTerm || upc || '';
-  const [search, ebay] = await Promise.all([
-    searchAmazonCandidatesWithQueries(amazonQueries, 5, amazonOptions),
-    resolveEbayComps(compQuery, expectedQuantity, amazonOptions),
+  const mtgJsonQuery = title || upcData?.title || skuTerm;
+  const [titleSearch, mtgJsonResult] = await Promise.all([
+    upcData?.title && upcData.title.toLowerCase() !== title.toLowerCase()
+      ? searchAmazonCandidatesWithQueries([upcData.title], 5, amazonOptions)
+      : Promise.resolve(null),
+    mtgJsonQuery
+      ? getMtgJsonSealedProducts()
+          .then(products => ({ products, error: null as string | null }))
+          .catch(error => ({
+            products: [] as AmazonProductData[],
+            error: error instanceof Error ? error.message : 'MTGJSON lookup failed',
+          }))
+      : Promise.resolve({ products: [] as AmazonProductData[], error: null as string | null }),
   ]);
+  const candidates = [
+    initialSearch?.candidates ?? [],
+    titleSearch?.candidates ?? [],
+    mtgJsonResult.products,
+  ].flat();
+  const candidatesByIdentity = new Map<string, AmazonProductData>();
+  for (const candidate of candidates) {
+    const identity = candidate.asin?.toLowerCase() || candidate.title.toLowerCase().trim();
+    if (!candidatesByIdentity.has(identity)) candidatesByIdentity.set(identity, candidate);
+  }
+  const uniqueCandidates = [...candidatesByIdentity.values()];
 
   const scoringQuery = title || upcData?.title || searchLabel;
-  const ranked = search
-    ? rankCandidates(search.candidates, scoringQuery, c => c.title, {
+  const rankedAll = uniqueCandidates.length
+    ? rankCandidates(uniqueCandidates, scoringQuery, c => c.title, {
         expectedType,
-        // An exact barcode query hitting Amazon is the strongest signal we get.
-        upcMatches: () => Boolean(upc) && search.query === upc,
+        // A UPC search result is not an exact barcode match unless the provider
+        // returns a barcode that agrees with the input.
+        upcMatches: candidate =>
+          Boolean(upc) && canonicalBarcode(candidate.upc) === canonicalBarcode(upc),
       })
     : [];
+  const ranked = rankedAll
+    .filter(entry => entry.candidate.catalogSource !== 'mtgjson' || entry.match.score >= 0.35)
+    .slice(0, 15);
 
   const best = ranked[0];
+  const comps = initialEbay ?? (upcData?.title
+    ? await resolveEbayComps(upcData.title, expectedQuantity, amazonOptions)
+    : null);
 
-  if (best && best.match.score >= AUTO_ACCEPT_SCORE) {
+  const barcodeConflict = Boolean(
+    upc && best?.candidate.upc && canonicalBarcode(best.candidate.upc) !== canonicalBarcode(upc),
+  );
+  if (best && best.match.score >= AUTO_ACCEPT_SCORE && !barcodeConflict) {
     // Only the accepted candidate pays for a product-page request.
     const hydrated = await hydrateFromProductPage(best.candidate, amazonOptions);
-    const product = productFromAmazon(hydrated, upc, upcData, searchLabel, ebay);
+    const product = productFromAmazon(hydrated, upc, upcData, searchLabel, comps);
 
     if (upcData?.title && titlesDiverge(product.title, upcData.title)) {
       const upcProduct = buildProduct({
@@ -402,7 +449,7 @@ export async function searchItem(
         amazonPrice: hydrated.retailPrice,
         amazonUrl: hydrated.searchUrl,
         upcData,
-        ebay,
+        ebay: comps,
         query: searchLabel,
       });
       return attachSearchMetadata({
@@ -413,7 +460,11 @@ export async function searchItem(
       });
     }
 
-    return attachSearchMetadata({ type: 'found', source: 'amazon', product });
+    return attachSearchMetadata({
+      type: 'found',
+      source: best.candidate.catalogSource === 'mtgjson' ? 'mtgjson' : 'amazon',
+      product,
+    });
   }
 
   // Nothing scored well enough to auto-accept. Offer the plausible candidates so
@@ -424,7 +475,7 @@ export async function searchItem(
       shortlist.map(entry => hydrateFromProductPage(entry.candidate, amazonOptions)),
     );
     const results = hydrated.map(candidate =>
-      productFromAmazon(candidate, upc, upcData, searchLabel, ebay),
+      productFromAmazon(candidate, upc, upcData, searchLabel, comps),
     );
 
     if (upcData?.title) {
@@ -437,7 +488,7 @@ export async function searchItem(
           upc: upcData.upc,
           amazonPrice: null,
           upcData,
-          ebay,
+          ebay: comps,
           query: searchLabel,
         }),
       );
@@ -467,19 +518,19 @@ export async function searchItem(
       upc: upcData.upc,
       amazonPrice: null,
       upcData,
-      ebay,
+      ebay: comps,
       query: searchLabel,
     });
     return attachSearchMetadata({ type: 'found', source: 'upc', product });
   }
 
   // No product match, but comps alone are still worth showing.
-  if (ebay && searchLabel) {
+  if (comps && searchLabel) {
     const product = buildProduct({
       title: searchLabel,
       amazonPrice: null,
       upcData,
-      ebay,
+      ebay: comps,
       query: searchLabel,
     });
     return attachSearchMetadata({ type: 'found', source: 'ebay', product });
@@ -487,6 +538,16 @@ export async function searchItem(
 
   if (!searchLabel) {
     return { type: 'not_found', missingFields: ['title', 'image'] };
+  }
+
+  if (mtgJsonResult.error && upcResult?.type === 'unavailable') {
+    return {
+      type: 'unavailable',
+      reason: `UPC catalog unavailable; MTGJSON unavailable: ${mtgJsonResult.error}`,
+    };
+  }
+  if (upcResult?.type === 'unavailable') {
+    return { type: 'unavailable', reason: upcResult.reason };
   }
 
   const missingFields = ['image', 'market_price'];

@@ -1,6 +1,6 @@
 import type {
   MarketplaceListing,
-  MarketplacePlatform,
+  ExternalMarketplacePlatform,
   UserItemWithCatalog,
 } from '@/types';
 import { getItemListingDescription, getItemPictureUrls, getItemTitle } from '@/utils/items';
@@ -16,7 +16,7 @@ export interface ListItemInput {
 }
 
 export interface MarketplaceAdapter {
-  platform: MarketplacePlatform;
+  platform: ExternalMarketplacePlatform;
   listItem(input: ListItemInput, accessToken: string): Promise<MarketplaceListing>;
   syncListing(listing: MarketplaceListing, accessToken: string): Promise<MarketplaceListing>;
   endListing(listing: MarketplaceListing, accessToken: string): Promise<MarketplaceListing>;
@@ -38,7 +38,7 @@ import { ebayAdapter } from './ebay';
 import { tcgplayerAdapter } from './tcgplayer';
 import { facebookAdapter } from './facebook';
 
-export function getAdapter(platform: MarketplacePlatform): MarketplaceAdapter {
+export function getAdapter(platform: ExternalMarketplacePlatform): MarketplaceAdapter {
   switch (platform) {
     case 'ebay':
       return ebayAdapter;
