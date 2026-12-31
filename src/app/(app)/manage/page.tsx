@@ -1,11 +1,8 @@
 'use client';
 
-import { Suspense, useEffect, useMemo, useState, type ReactNode } from 'react';
+import { Suspense, useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
-import { useRouter, useSearchParams } from 'next/navigation';
 import {
-  AlertCircle,
-  ArrowLeft,
   BadgeCheck,
   Download,
   FilePen,
@@ -15,12 +12,8 @@ import {
   Plus,
   Radio,
   RefreshCw,
-  Search,
-  Send,
-  Store,
-  Tags,
-  Trash2,
   Upload,
+  MoreHorizontal,
 } from 'lucide-react';
 import { useInventory } from '@/contexts/InventoryContext';
 import { useTags } from '@/contexts/TagsContext';
@@ -37,14 +30,19 @@ import {
 import { TabBar } from '@/components/ui/TabBar';
 import { ConfirmDialog } from '@/components/ui/ConfirmDialog';
 import { InventoryItemsView } from '@/components/inventory/InventoryItemsView';
+import { LookupProgressPanel } from '@/components/inventory/LookupProgressPanel';
+import { ManageFilters } from '@/components/inventory/ManageFilters';
+import { ManageLookupToolbar } from '@/components/inventory/ManageLookupToolbar';
 import { DraftReviewQueue } from '@/components/inventory/DraftReviewQueue';
-import { InventoryViewToggle } from '@/components/inventory/InventoryViewToggle';
 import type { InventorySortDir, InventorySortField } from '@/components/inventory/InventoryTable';
-import { TagFilter, type TagFilterValue } from '@/components/inventory/TagFilter';
+import type { TagFilterValue } from '@/components/inventory/TagFilter';
 import { BulkTagSelect } from '@/components/inventory/BulkTagSelect';
+import { BulkReviewSettings } from '@/components/inventory/BulkReviewSettings';
 import { UserItemModal } from '@/components/inventory/UserItemModal';
 import { CsvExportModal } from '@/components/upload/CsvExportModal';
 import { useInventoryViewMode } from '@/hooks/useInventoryViewMode';
+import { useManageViewState, type ManageTab } from '@/hooks/useManageViewState';
+import { useManageSelection } from '@/hooks/useManageSelection';
 import {
   filterByWorkflow,
   filterLiveItems,
@@ -63,9 +61,7 @@ import {
 } from '@/lib/marketplaces/actions';
 import { deleteSoldUserItemsAction } from '@/lib/inventory/actions';
 import './page.css';
-
-type ManageTab = 'draft' | 'reviewed' | 'ready' | 'live';
-type LiveFilter = 'all' | 'listed' | 'sold' | 'csv';
+import './workspace.css';
 
 type ConfirmState =
   | { kind: 'delete-selected' }
@@ -76,18 +72,17 @@ type ConfirmState =
   | { kind: 'delist-sold' };
 
 const TABLE_PAGE_SIZE = 50;
-const CARD_PAGE_SIZE = 5;
+const CARD_PAGE_SIZE = 24;
 const ICON_SIZE = 16;
 
 const MANAGE_TAB_DEFS: {
   id: ManageTab;
   label: string;
-  icon: ReactNode;
 }[] = [
-  { id: 'draft', label: 'Draft', icon: <FilePen size={ICON_SIZE} strokeWidth={2} /> },
-  { id: 'reviewed', label: 'Reviewed', icon: <BadgeCheck size={ICON_SIZE} strokeWidth={2} /> },
-  { id: 'ready', label: 'Ready to export', icon: <Package size={ICON_SIZE} strokeWidth={2} /> },
-  { id: 'live', label: 'Live', icon: <Radio size={ICON_SIZE} strokeWidth={2} /> },
+  { id: 'draft', label: 'Draft' },
+  { id: 'reviewed', label: 'Reviewed' },
+  { id: 'ready', label: 'Ready' },
+  { id: 'live', label: 'Live' },
 ];
 
 function tabToWorkflow(tab: ManageTab): WorkflowStatus | 'live' {
@@ -102,32 +97,6 @@ function isCsvExportedOnly(item: UserItemWithCatalog): boolean {
     item.workflowStatus === WORKFLOW_STATUS.Listed &&
     Object.keys(item.marketplaceListings).length === 0
   );
-}
-
-function parseTab(value: string | null): ManageTab {
-  if (value === 'reviewed' || value === 'ready' || value === 'live' || value === 'draft') {
-    return value;
-  }
-  return 'draft';
-}
-
-function parseLiveFilter(value: string | null): LiveFilter {
-  if (value === 'listed' || value === 'sold' || value === 'csv' || value === 'all') {
-    return value;
-  }
-  return 'all';
-}
-
-function parseSortField(value: string | null): InventorySortField {
-  if (value === 'title' || value === 'price' || value === 'quantity' || value === 'updated') {
-    return value;
-  }
-  return 'updated';
-}
-
-function parseSortDir(value: string | null): InventorySortDir {
-  if (value === 'asc' || value === 'desc') return value;
-  return 'desc';
 }
 
 /** Ambiguous / not found / missing condition, or draft still without a price. */
@@ -195,6 +164,7 @@ function ManagePageInner() {
   const {
     items,
     updateItem,
+    applyReviewToItem,
     removeItem,
     refreshItems,
     requestLookupRetry,
@@ -203,50 +173,32 @@ function ManagePageInner() {
   } = useInventory();
   const { getTagIdsForItem } = useTags();
   const toast = useToast();
-  const router = useRouter();
-  const searchParams = useSearchParams();
   const { viewMode, setViewMode } = useInventoryViewMode();
   const pageSize = viewMode === 'cards' ? CARD_PAGE_SIZE : TABLE_PAGE_SIZE;
-
-  const [activeTab, setActiveTab] = useState<ManageTab>(() => parseTab(searchParams.get('tab')));
-  const [liveFilter, setLiveFilter] = useState<LiveFilter>(() =>
-    parseLiveFilter(searchParams.get('live')),
-  );
-  const [sortField, setSortField] = useState<InventorySortField>(() =>
-    parseSortField(searchParams.get('sort')),
-  );
-  const [sortDir, setSortDir] = useState<InventorySortDir>(() =>
-    parseSortDir(searchParams.get('dir')),
-  );
-  const [searchQuery, setSearchQuery] = useState(() => searchParams.get('q') ?? '');
+  const {
+    activeTab,
+    setActiveTab,
+    liveFilter,
+    setLiveFilter,
+    sortField,
+    setSortField,
+    sortDir,
+    setSortDir,
+    searchQuery,
+    setSearchQuery,
+    needsAttentionOnly,
+    setNeedsAttentionOnly,
+  } = useManageViewState();
   const [tagFilter, setTagFilter] = useState<TagFilterValue>('all');
-  const [needsAttentionOnly, setNeedsAttentionOnly] = useState(
-    () => searchParams.get('attention') === '1',
-  );
-  /** Show “Select all N matching” after the page checkbox selects this page. */
-  const [selectAllOffer, setSelectAllOffer] = useState(false);
   const [page, setPage] = useState(1);
   const [selectedItem, setSelectedItem] = useState<UserItemWithCatalog | null>(null);
   const [draftReviewMode, setDraftReviewMode] = useState(false);
   const [exportOpen, setExportOpen] = useState(false);
   const [busy, setBusy] = useState(false);
-  const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
   const [selectedPlatforms, setSelectedPlatforms] = useState<MarketplacePlatform[]>([
     'ebay',
   ]);
   const [confirm, setConfirm] = useState<ConfirmState | null>(null);
-
-  useEffect(() => {
-    const params = new URLSearchParams();
-    if (activeTab !== 'draft') params.set('tab', activeTab);
-    if (activeTab === 'live' && liveFilter !== 'all') params.set('live', liveFilter);
-    if (sortField !== 'updated') params.set('sort', sortField);
-    if (sortDir !== 'desc') params.set('dir', sortDir);
-    if (searchQuery.trim()) params.set('q', searchQuery.trim());
-    if (needsAttentionOnly) params.set('attention', '1');
-    const qs = params.toString();
-    router.replace(qs ? `/manage?${qs}` : '/manage', { scroll: false });
-  }, [activeTab, liveFilter, sortField, sortDir, searchQuery, needsAttentionOnly, router]);
 
   const tabItems = useMemo(() => {
     const workflow = tabToWorkflow(activeTab);
@@ -289,6 +241,19 @@ function ManagePageInner() {
     const start = (safePage - 1) * pageSize;
     return filteredItems.slice(start, start + pageSize);
   }, [filteredItems, safePage, pageSize]);
+  const {
+    selectedIds,
+    selectedItems: selectedTabItems,
+    selectionBanner,
+    clearSelection,
+    toggleSelect,
+    toggleSelectAll,
+  } = useManageSelection({
+    pageItems,
+    filteredItems,
+    page,
+    resetKey: [activeTab, liveFilter, searchQuery, sortField, sortDir, needsAttentionOnly, tagFilter, viewMode].join('|'),
+  });
 
   /** Count for the active tab only (not whole inventory). */
   const needsAttentionCount = useMemo(
@@ -307,15 +272,6 @@ function ManagePageInner() {
   const draftLookupRetryCandidates = useMemo(
     () => tabItems.filter(isDraftUnrecognizedLookupCandidate),
     [tabItems],
-  );
-
-  const pendingLookupCount = useMemo(
-    () =>
-      items.filter(
-        i =>
-          i.lookupStatus === LOOKUP_STATUS.Idle || i.lookupStatus === LOOKUP_STATUS.Searching,
-      ).length,
-    [items],
   );
 
   const noResultItems = useMemo(
@@ -359,12 +315,7 @@ function ManagePageInner() {
 
   useEffect(() => {
     setPage(1);
-    setSelectAllOffer(false);
   }, [activeTab, liveFilter, searchQuery, sortField, sortDir, needsAttentionOnly, tagFilter, viewMode]);
-
-  useEffect(() => {
-    setSelectAllOffer(false);
-  }, [page]);
 
   useEffect(() => {
     if (page > totalPages) setPage(totalPages);
@@ -374,14 +325,6 @@ function ManagePageInner() {
     () => filterByWorkflow(items, WORKFLOW_STATUS.Ready),
     [items],
   );
-
-  const selectedTabItems = useMemo(
-    () => filteredItems.filter(i => selectedIds.has(i.id)),
-    [filteredItems, selectedIds],
-  );
-
-  const allMatchingSelected =
-    filteredItems.length > 0 && filteredItems.every(i => selectedIds.has(i.id));
 
   const draftEligibleForReviewed = useMemo(
     () => selectedTabItems.filter(i => hasConfirmedListingPrice(i.price)),
@@ -398,7 +341,17 @@ function ManagePageInner() {
     return filteredItems.findIndex(i => i.id === selectedItem.id);
   }, [filteredItems, selectedItem]);
 
-  // Keep the open modal in sync when SearchProcessor finishes a background lookup.
+  const relatedItems = useMemo(() => {
+    if (!selectedItem) return [];
+    const upc = getItemUpc(selectedItem)?.replace(/^0+/, '');
+    const title = getItemTitle(selectedItem).trim().toLowerCase();
+    return items.filter(item => item.id !== selectedItem.id && (
+      (upc && getItemUpc(item)?.replace(/^0+/, '') === upc) ||
+      (title.length > 0 && getItemTitle(item).trim().toLowerCase() === title)
+    )).slice(0, 8);
+  }, [items, selectedItem]);
+
+  // Keep the open modal in sync when a durable background lookup finishes.
   useEffect(() => {
     if (!selectedItem) return;
     const latest = items.find(i => i.id === selectedItem.id);
@@ -416,95 +369,11 @@ function ManagePageInner() {
     }
   }, [items, selectedItem]);
 
-  const clearSelection = () => {
-    setSelectedIds(new Set());
-    setSelectAllOffer(false);
-  };
-
   const setTab = (tab: ManageTab) => {
     setActiveTab(tab);
     clearSelection();
     setSelectedItem(null);
   };
-
-  const toggleSelect = (id: string) => {
-    setSelectAllOffer(false);
-    setSelectedIds(prev => {
-      const next = new Set(prev);
-      if (next.has(id)) next.delete(id);
-      else next.add(id);
-      return next;
-    });
-  };
-
-  const pageAllSelected =
-    pageItems.length > 0 && pageItems.every(i => selectedIds.has(i.id));
-
-  /** Header checkbox: select / clear this page; then offer select-all if more exist. */
-  const toggleSelectAll = () => {
-    if (pageAllSelected) {
-      setSelectedIds(prev => {
-        const next = new Set(prev);
-        for (const item of pageItems) next.delete(item.id);
-        return next;
-      });
-      setSelectAllOffer(false);
-      return;
-    }
-    setSelectedIds(prev => {
-      const next = new Set(prev);
-      for (const item of pageItems) next.add(item.id);
-      return next;
-    });
-    setSelectAllOffer(filteredItems.length > pageItems.length);
-  };
-
-  const selectAllMatching = () => {
-    setSelectedIds(new Set(filteredItems.map(i => i.id)));
-    setSelectAllOffer(false);
-  };
-
-  const selectionBanner =
-    selectedIds.size > 0 ? (
-      <div className="manage-select-banner" role="status">
-        {allMatchingSelected ? (
-          <>
-            <span>
-              All {filteredItems.length} matching item{filteredItems.length !== 1 ? 's' : ''}{' '}
-              selected.
-            </span>
-            <button type="button" className="btn-link btn-sm" onClick={clearSelection}>
-              Clear selection
-            </button>
-          </>
-        ) : selectAllOffer && filteredItems.length > pageItems.length ? (
-          <>
-            <span>
-              {pageItems.length} on this page selected.
-            </span>
-            <button type="button" className="btn-link btn-sm" onClick={selectAllMatching}>
-              Select all {filteredItems.length} matching
-            </button>
-            <button type="button" className="btn-ghost btn-sm" onClick={clearSelection}>
-              Clear
-            </button>
-          </>
-        ) : (
-          <>
-            <span>
-              {selectedIds.size} selected
-              {pageAllSelected && filteredItems.length > pageItems.length
-                ? ` (this page)`
-                : ''}
-              .
-            </span>
-            <button type="button" className="btn-link btn-sm" onClick={clearSelection}>
-              Clear selection
-            </button>
-          </>
-        )}
-      </div>
-    ) : null;
 
   const handleSortChange = (field: InventorySortField) => {
     if (field === sortField) {
@@ -557,66 +426,81 @@ function ManagePageInner() {
     setTab('ready');
   };
 
-  const handleQueueAllReviewedForExport = () => {
-    if (!reviewedAll.length) {
+  const handleQueueReviewedForExport = () => {
+    const targets = selectedTabItems.length ? selectedTabItems : reviewedAll;
+    if (!targets.length) {
       toast.info('No reviewed items to queue.');
       return;
     }
-    for (const item of reviewedAll) {
+    for (const item of targets) {
       updateItem(item.id, { workflowStatus: WORKFLOW_STATUS.Ready });
     }
     toast.success(
-      `Queued ${reviewedAll.length} reviewed item${reviewedAll.length !== 1 ? 's' : ''} for export.`,
+      `Queued ${targets.length} reviewed item${targets.length !== 1 ? 's' : ''} for export.`,
     );
+    clearSelection();
     setTab('ready');
   };
 
-  const handleLookupAgain = () => {
+  const handleLookupAgain = async () => {
     if (!selectedTabItems.length) return;
-    requestLookupRetry(selectedTabItems.map(i => i.id));
-    toast.info(
-      `Looking up ${selectedTabItems.length} item${selectedTabItems.length !== 1 ? 's' : ''} again…`,
-    );
-    clearSelection();
+    try {
+      await requestLookupRetry(selectedTabItems.map(i => i.id), { prioritize: true });
+      toast.info(
+        `Looking up ${selectedTabItems.length} item${selectedTabItems.length !== 1 ? 's' : ''} again…`,
+      );
+      clearSelection();
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : 'Could not queue those lookups.');
+    }
   };
 
-  const handleLookupAllItems = () => {
-    if (!items.length) return;
-    requestLookupRetry(items.map(item => item.id));
-    toast.info(`Queued a fresh lookup for all ${items.length} inventory items.`);
+  const handleLookupAllItems = async () => {
+    if (!tabItems.length) return;
+    try {
+      await requestLookupRetry(tabItems.map(item => item.id));
+      toast.info(`Queued a fresh lookup for all ${tabItems.length} items in this tab.`);
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : 'Could not queue inventory lookups.');
+    }
   };
 
-  const handleLookupNoResultItems = () => {
+  const handleLookupNoResultItems = async () => {
     if (!noResultItems.length) return;
-    requestLookupRetry(noResultItems.map(item => item.id));
-    toast.info(`Queued a fresh lookup for ${noResultItems.length} items without a result.`);
+    try {
+      await requestLookupRetry(noResultItems.map(item => item.id), { prioritize: true });
+      toast.info(`Queued a fresh lookup for ${noResultItems.length} items without a result.`);
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : 'Could not queue no-result items.');
+    }
   };
 
-  const handleLookupUnrecognizedDrafts = () => {
+  const handleLookupUnrecognizedDrafts = async () => {
     if (!draftLookupRetryCandidates.length) return;
-    requestLookupRetry(draftLookupRetryCandidates.map(i => i.id));
-    toast.info(
-      `Retrying lookup for ${draftLookupRetryCandidates.length} draft${
-        draftLookupRetryCandidates.length !== 1 ? 's' : ''
-      } again…`,
-    );
+    try {
+      await requestLookupRetry(draftLookupRetryCandidates.map(i => i.id), { prioritize: true });
+      toast.info(
+        `Retrying lookup for ${draftLookupRetryCandidates.length} draft${
+          draftLookupRetryCandidates.length !== 1 ? 's' : ''
+        } again…`,
+      );
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : 'Could not queue draft lookups.');
+    }
   };
 
   const handleOpenItem = (item: UserItemWithCatalog) => {
-    prioritizeLookup(item.id);
+    void prioritizeLookup(item.id).catch(error => {
+      toast.error(error instanceof Error ? error.message : 'Could not prioritize this lookup.');
+    });
     setSelectedItem(item);
-  };
-
-  const handleReviewAccept = (item: UserItemWithCatalog) => {
-    if (!hasConfirmedListingPrice(item.price)) return;
-    updateItem(item.id, { workflowStatus: WORKFLOW_STATUS.Reviewed });
   };
 
   const modalReadOnly =
     !!selectedItem &&
     (selectedItem.workflowStatus === WORKFLOW_STATUS.Ready || isItemListingLocked(selectedItem));
 
-  const handleSaveItem = (updates: Partial<UserItemWithCatalog>) => {
+  const handleSaveItem = async (updates: Partial<UserItemWithCatalog>) => {
     if (!selectedItem || modalReadOnly) return;
     const nextPrice = updates.price ?? selectedItem.price;
     const nextStatus =
@@ -628,8 +512,7 @@ function ManagePageInner() {
           ? WORKFLOW_STATUS.Draft
           : selectedItem.workflowStatus;
 
-    updateItem(selectedItem.id, { ...updates, workflowStatus: nextStatus });
-    setSelectedItem(prev => (prev ? { ...prev, ...updates, workflowStatus: nextStatus } : null));
+    await applyReviewToItem(selectedItem.id, { ...updates, workflowStatus: nextStatus });
 
     if (
       nextStatus === WORKFLOW_STATUS.Reviewed &&
@@ -858,34 +741,10 @@ function ManagePageInner() {
     filteredItems.length === 0 &&
     (searchQuery.trim().length > 0 || needsAttentionOnly || tagFilter !== 'all');
 
-  const selectionHint =
-    selectedIds.size > 0 ? ` · ${selectedIds.size} selected` : '';
-
   const statusCountLabel =
     filteredItems.length === tabItems.length
       ? `${filteredItems.length} item${filteredItems.length !== 1 ? 's' : ''}`
       : `${filteredItems.length} of ${tabItems.length}`;
-
-  const draftNextStep =
-    pricedDrafts.length > 0
-      ? `${pricedDrafts.length} priced — queue for export when ready`
-      : 'Confirm prices, then queue or move to Reviewed';
-
-  useEffect(() => {
-    if (activeTab === 'draft' && window.matchMedia('(max-width: 720px)').matches) {
-      setDraftReviewMode(true);
-    }
-  }, [activeTab]);
-
-  const reviewedNextStep =
-    selectedTabItems.length > 0
-      ? 'Queue selected, or queue the whole batch'
-      : 'Queue for export when ready';
-
-  const readyNextStep =
-    selectedPlatforms.length === 0
-      ? 'Pick platforms, then export CSV or list'
-      : 'Export CSV or list on selected platforms';
 
   const confirmCopy = (() => {
     if (!confirm) return null;
@@ -961,88 +820,39 @@ function ManagePageInner() {
         </Link>
       </div>
 
-      <div className="manage-stages organic-panel">
+      <nav className="manage-stages" aria-label="Inventory stages">
         <TabBar tabs={manageTabs} active={activeTab} onChange={setTab} />
-      </div>
+      </nav>
 
-      <div className="manage-filters organic-panel">
-        <div className="manage-filters-tools">
-          <label className="manage-search-wrap">
-            <Search size={ICON_SIZE} strokeWidth={2} aria-hidden="true" />
-            <input
-              type="search"
-              className="manage-search"
-              placeholder="Search title, UPC, SKU, reference ID…"
-              value={searchQuery}
-              onChange={e => setSearchQuery(e.target.value)}
-              aria-label="Search items"
-            />
-          </label>
-          <button
-            type="button"
-            className={`view-toggle-btn manage-filter-btn${needsAttentionOnly ? ' active' : ''}`}
-            onClick={() => setNeedsAttentionOnly(v => !v)}
-            title={
-              activeTab === 'draft'
-                ? 'In this tab: ambiguous or missing matches, missing condition, or drafts without a price'
-                : 'In this tab: ambiguous or missing matches, or missing condition'
-            }
-          >
-            <AlertCircle size={ICON_SIZE} strokeWidth={2} aria-hidden="true" />
-            Needs attention
-            {needsAttentionCount > 0 ? ` (${needsAttentionCount})` : ''}
-          </button>
-          <InventoryViewToggle value={viewMode} onChange={setViewMode} />
-        </div>
-        <div className="manage-tag-row">
-          <span className="manage-tag-label" aria-hidden="true">
-            <Tags size={ICON_SIZE} strokeWidth={2} />
-          </span>
-          <TagFilter value={tagFilter} onChange={setTagFilter} />
-        </div>
-      </div>
+      <ManageFilters
+        activeTab={activeTab}
+        searchQuery={searchQuery}
+        onSearchChange={setSearchQuery}
+        needsAttentionOnly={needsAttentionOnly}
+        onToggleNeedsAttention={() => setNeedsAttentionOnly(value => !value)}
+        needsAttentionCount={needsAttentionCount}
+        viewMode={viewMode}
+        onViewModeChange={setViewMode}
+        tagFilter={tagFilter}
+        onTagFilterChange={setTagFilter}
+        sortField={sortField}
+        sortDir={sortDir}
+        onSortChange={(field, dir) => { setSortField(field); setSortDir(dir); }}
+      />
 
-      <div className="manage-lookup-toolbar organic-panel">
-        <span className="text-muted-sm">
-          Run the lookup pipeline again for selected items, previous misses, or the full inventory.
-        </span>
-        <div className="manage-lookup-toolbar-actions">
-          <button
-            type="button"
-            className="btn-ghost"
-            onClick={handleLookupAgain}
-            disabled={!selectedTabItems.length || isLoading}
-          >
-            <RefreshCw size={ICON_SIZE} strokeWidth={2} aria-hidden="true" />
-            Look up selected ({selectedTabItems.length})
-          </button>
-          <button
-            type="button"
-            className="btn-secondary"
-            onClick={handleLookupAllItems}
-            disabled={!items.length || isLoading}
-          >
-            <RefreshCw size={ICON_SIZE} strokeWidth={2} aria-hidden="true" />
-            Look up all ({items.length})
-          </button>
-          <button
-            type="button"
-            className="btn-ghost"
-            onClick={handleLookupNoResultItems}
-            disabled={!noResultItems.length || isLoading}
-            title="Retry items whose last lookup found no match or had a provider error"
-          >
-            <RefreshCw size={ICON_SIZE} strokeWidth={2} aria-hidden="true" />
-            Retry no-result items ({noResultItems.length})
-          </button>
-        </div>
-      </div>
-
-      {!isLoading && pendingLookupCount > 0 && (
-        <p className="text-muted-sm manage-lookup-status" role="status">
-          {pendingLookupCount} lookup{pendingLookupCount !== 1 ? 's' : ''} queued or active in
-          the background…
-        </p>
+      {!isLoading && (
+        <LookupProgressPanel items={items} tools={
+          <ManageLookupToolbar
+            selectedCount={selectedTabItems.length}
+            totalCount={tabItems.length}
+            scopeLabel={MANAGE_TAB_DEFS.find(tab => tab.id === activeTab)?.label ?? 'this tab'}
+            noResultCount={noResultItems.length}
+            disabled={isLoading}
+            onLookupSelected={() => void handleLookupAgain()}
+            onLookupAll={() => void handleLookupAllItems()}
+            onRetryNoResult={() => void handleLookupNoResultItems()}
+          />
+        } />
       )}
 
       {isLoading && (
@@ -1053,7 +863,7 @@ function ManagePageInner() {
         </div>
       )}
 
-      {!isLoading && activeTab === 'draft' && tabItems.length === 0 && (
+      {!isLoading && activeTab === 'draft' && tabItems.length === 0 && !draftReviewMode && (
         <div className="empty-state organic-panel">
           <span className="empty-state-icon" aria-hidden="true">
             <FilePen size={28} strokeWidth={1.75} />
@@ -1113,7 +923,7 @@ function ManagePageInner() {
         </div>
       )}
 
-      {showSearchEmpty && (
+      {showSearchEmpty && !(activeTab === 'draft' && draftReviewMode) && (
         <div className="empty-state organic-panel">
           <span className="empty-state-icon" aria-hidden="true">
             <Inbox size={28} strokeWidth={1.75} />
@@ -1139,272 +949,159 @@ function ManagePageInner() {
         </div>
       )}
 
-      {activeTab === 'draft' && tabItems.length > 0 && (
-        <div className="manage-actions organic-panel">
-          <p className="manage-action-status">
-            <span>
-              {statusCountLabel}
-              {selectionHint}
-            </span>
-            <span className="manage-next-step">{draftNextStep}</span>
-          </p>
-          <div className="manage-action-body">
-            <div className="manage-action-left">
-              {selectionBanner}
-              <BulkTagSelect selectedItemIds={[...selectedIds]} />
+      {tabItems.length > 0 && (
+        <section className="manage-workspace" aria-label="Current stage actions">
+          <div className="manage-workspace-heading">
+            <div>
+              <h2>{activeTab === 'draft' ? 'Drafts' : activeTab === 'reviewed' ? 'Reviewed items' : activeTab === 'ready' ? 'Ready to export' : 'Live listings'}</h2>
+              <p className="text-muted-sm">{statusCountLabel}</p>
             </div>
-            <div className="manage-action-right">
-              <button
-                type="button"
-                className={draftReviewMode ? 'btn-secondary' : 'btn-primary'}
-                onClick={() => setDraftReviewMode(value => !value)}
-              >
-                {draftReviewMode ? 'Switch to list' : 'Start reviewing'}
-              </button>
-              {draftLookupRetryCandidates.length > 0 && (
-                <button
-                  type="button"
-                  className="btn-ghost"
-                  onClick={handleLookupUnrecognizedDrafts}
-                  title="Retry lookup for drafts that were not recognized or had a provider error"
-                >
-                  <RefreshCw size={ICON_SIZE} strokeWidth={2} aria-hidden="true" />
-                  Look up unrecognized ({draftLookupRetryCandidates.length})
+            <div className="manage-workspace-actions">
+              {activeTab === 'draft' && !selectedTabItems.length && (
+                <button type="button" className="btn-primary" onClick={() => setDraftReviewMode(value => !value)}>
+                  {draftReviewMode ? 'Exit review' : `Review next${filteredItems.length ? ` · ${filteredItems.length}` : ''}`}
                 </button>
               )}
-              <button
-                type="button"
-                className="btn-danger-ghost"
-                onClick={() => setConfirm({ kind: 'delete-selected' })}
-                disabled={!selectedTabItems.length}
-              >
-                <Trash2 size={ICON_SIZE} strokeWidth={2} aria-hidden="true" />
-                Delete selected ({selectedTabItems.length || 0})
-              </button>
-              <button
-                type="button"
-                className="btn-secondary"
-                onClick={handleMoveDraftToReviewed}
-                disabled={!draftEligibleForReviewed.length}
-              >
-                <BadgeCheck size={ICON_SIZE} strokeWidth={2} aria-hidden="true" />
-                Move to Reviewed ({draftEligibleForReviewed.length || 0})
-              </button>
-              <button
-                type="button"
-                className="btn-primary"
-                onClick={handleQueuePricedDraftsForExport}
-                disabled={!pricedDrafts.length}
-                title="Skip Reviewed — send all priced drafts straight to Ready to export"
-              >
-                <Send size={ICON_SIZE} strokeWidth={2} aria-hidden="true" />
-                Queue priced for export ({pricedDrafts.length})
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
-
-      {activeTab === 'reviewed' && tabItems.length > 0 && (
-        <div className="manage-actions organic-panel">
-          <p className="manage-action-status">
-            <span>
-              {statusCountLabel}
-              {selectionHint}
-            </span>
-            <span className="manage-next-step">{reviewedNextStep}</span>
-          </p>
-          <div className="manage-action-body">
-            <div className="manage-action-left">
-              {selectionBanner}
-              <BulkTagSelect selectedItemIds={[...selectedIds]} />
-            </div>
-            <div className="manage-action-right">
-              <button
-                type="button"
-                className="btn-secondary"
-                onClick={() => moveSelected(WORKFLOW_STATUS.Ready, 'Ready to export')}
-                disabled={!selectedTabItems.length}
-              >
-                <Send size={ICON_SIZE} strokeWidth={2} aria-hidden="true" />
-                Queue selected ({selectedTabItems.length || 0})
-              </button>
-              <button
-                type="button"
-                className="btn-primary"
-                onClick={handleQueueAllReviewedForExport}
-                disabled={!reviewedAll.length}
-              >
-                <Send size={ICON_SIZE} strokeWidth={2} aria-hidden="true" />
-                Queue all for export ({reviewedAll.length})
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
-
-      {activeTab === 'ready' && tabItems.length > 0 && (
-        <div className="manage-actions organic-panel">
-          <p className="manage-action-status">
-            <span>
-              {statusCountLabel}
-              {selectionHint}
-            </span>
-            <span className="manage-next-step">{readyNextStep}</span>
-          </p>
-          <div className="platform-picker">
-            {MARKETPLACE_PLATFORMS.map(platform => {
-              const isHelper = platform === 'facebook' || platform === 'tcgplayer';
-              return (
-                <label
-                  key={platform}
-                  className="platform-chip"
-                  title={isHelper ? 'Guided helper — finish listing on the marketplace' : undefined}
-                >
-                  <input
-                    type="checkbox"
-                    checked={selectedPlatforms.includes(platform)}
-                    onChange={() => togglePlatform(platform)}
-                  />
-                  {MARKETPLACE_LABELS[platform]}
-                </label>
-              );
-            })}
-          </div>
-          <div className="manage-action-body">
-            <div className="manage-action-left">
-              {selectionBanner}
-              <BulkTagSelect selectedItemIds={[...selectedIds]} />
-            </div>
-            <div className="manage-action-right">
-              <button
-                type="button"
-                className="btn-ghost"
-                onClick={() => moveSelected(WORKFLOW_STATUS.Reviewed, 'Reviewed')}
-                disabled={!selectedTabItems.length}
-              >
-                <ArrowLeft size={ICON_SIZE} strokeWidth={2} aria-hidden="true" />
-                Move back to Reviewed
-              </button>
-              <button
-                type="button"
-                className="btn-secondary"
-                onClick={() => setExportOpen(true)}
-                disabled={!exportTargets.length}
-              >
-                <Download size={ICON_SIZE} strokeWidth={2} aria-hidden="true" />
-                Export CSV ({exportTargets.length})
-              </button>
-              <button
-                type="button"
-                className="btn-primary"
-                onClick={() => setConfirm({ kind: 'list-platforms' })}
-                disabled={!exportTargets.length || !selectedPlatforms.length || busy}
-              >
-                <Store size={ICON_SIZE} strokeWidth={2} aria-hidden="true" />
-                {guidedOnlyPlatforms
-                  ? `Open listing helpers (${listTargets.length})`
-                  : `List on selected platforms (${listTargets.length})`}
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
-
-      {activeTab === 'live' && (
-        <div className="manage-actions organic-panel manage-actions--live">
-          <div className="manage-live-filters">
-            <div className="live-filter-row" role="group" aria-label="Live listing filter">
-              {(
-                [
-                  ['all', 'All'],
-                  ['listed', 'Marketplace'],
-                  ['csv', 'CSV exported'],
-                  ['sold', 'Sold'],
-                ] as const
-              ).map(([id, label]) => (
-                <button
-                  key={id}
-                  type="button"
-                  className={`view-toggle-btn${liveFilter === id ? ' active' : ''}`}
-                  onClick={() => setLiveFilter(id)}
-                >
-                  {label}
+              {activeTab === 'reviewed' && (
+                <button type="button" className="btn-primary" onClick={handleQueueReviewedForExport}>
+                  {selectedTabItems.length
+                    ? `Queue ${selectedTabItems.length} selected for export`
+                    : `Queue all ${reviewedAll.length} reviewed items`}
                 </button>
+              )}
+              {activeTab === 'ready' && (
+                <button type="button" className="btn-primary" onClick={() => setExportOpen(true)} disabled={!exportTargets.length}>
+                  <Download size={ICON_SIZE} aria-hidden="true" />
+                  Export CSV · {exportTargets.length}
+                </button>
+              )}
+              {activeTab === 'live' && (
+                <button type="button" className="btn-secondary manage-refresh-button" onClick={() => void handleRefreshLive()} disabled={busy} aria-label="Refresh live listing status" title="Refresh live listing status">
+                  <RefreshCw size={ICON_SIZE} aria-hidden="true" className={busy ? 'is-spinning' : undefined} />
+                </button>
+              )}
+              {activeTab === 'draft' && (
+                <details className="manage-action-menu">
+                  <summary>More actions</summary>
+                  <div className="manage-menu-content">
+                    <button type="button" onClick={handleQueuePricedDraftsForExport} disabled={!pricedDrafts.length}>
+                      Queue all priced drafts ({pricedDrafts.length})
+                    </button>
+                    {draftLookupRetryCandidates.length > 0 && (
+                      <button type="button" onClick={() => void handleLookupUnrecognizedDrafts()}>
+                        Retry unrecognized drafts ({draftLookupRetryCandidates.length})
+                      </button>
+                    )}
+                  </div>
+                </details>
+              )}
+              {activeTab === 'ready' && (
+                <details className="manage-action-menu">
+                  <summary><MoreHorizontal size={16} aria-hidden="true" /> More actions</summary>
+                  <div className="manage-menu-content">
+                    <p className="text-muted-sm">Choose destinations for {exportTargets.length} {selectedTabItems.length ? 'selected' : 'ready'} items.</p>
+                    <div className="platform-picker">
+                      {MARKETPLACE_PLATFORMS.map(platform => (
+                        <label key={platform} className="platform-chip">
+                          <input type="checkbox" checked={selectedPlatforms.includes(platform)} onChange={() => togglePlatform(platform)} />
+                          {MARKETPLACE_LABELS[platform]}
+                        </label>
+                      ))}
+                    </div>
+                    <button type="button" className="btn-primary" onClick={() => setConfirm({ kind: 'list-platforms' })}
+                      disabled={!exportTargets.length || !selectedPlatforms.length || busy}>
+                      {guidedOnlyPlatforms ? 'Open listing helpers' : 'Review listing destinations'}
+                    </button>
+                  </div>
+                </details>
+              )}
+              {activeTab === 'live' && (
+                <details className="manage-action-menu">
+                  <summary><MoreHorizontal size={16} aria-hidden="true" /> More actions</summary>
+                  <div className="manage-menu-content">
+                    <button type="button" onClick={() => setConfirm({ kind: 'remove-sold' })} disabled={busy}>Remove sold items</button>
+                    <button type="button" onClick={() => setConfirm({ kind: 'delist-sold' })} disabled={busy}>Delist sold elsewhere</button>
+                  </div>
+                </details>
+              )}
+            </div>
+          </div>
+          {activeTab === 'live' && (
+            <div className="live-filter-row" role="group" aria-label="Live listing filter">
+              {([['all', 'All'], ['listed', 'Marketplace'], ['csv', 'CSV exported'], ['sold', 'Sold']] as const).map(([id, label]) => (
+                <button key={id} type="button" aria-pressed={liveFilter === id}
+                  className={'view-toggle-btn' + (liveFilter === id ? ' active' : '')} onClick={() => setLiveFilter(id)}>{label}</button>
               ))}
             </div>
-            {filteredItems.length > 0 ? (
-              <span className="manage-next-step text-muted-sm">
-                {statusCountLabel}
-                {selectionHint}
-              </span>
-            ) : null}
-          </div>
-          {tabItems.length > 0 && (
-            <div className="manage-action-body">
-              <div className="manage-action-left">
-                {selectionBanner}
-                <BulkTagSelect selectedItemIds={[...selectedIds]} />
-              </div>
-              <div className="manage-action-right">
-                <button
-                  type="button"
-                  className="btn-ghost"
-                  onClick={handleMoveLiveBackToReady}
-                  disabled={!selectedLiveReturnable.length}
-                  title="Send selected live listings back to Ready to export. Sold items stay on Live."
-                >
-                  <ArrowLeft size={ICON_SIZE} strokeWidth={2} aria-hidden="true" />
-                  Move back to Ready to export ({selectedLiveReturnable.length || 0})
-                </button>
-                <button
-                  type="button"
-                  className="btn-ghost"
-                  onClick={() => setConfirm({ kind: 'remove-sold' })}
-                  disabled={busy}
-                >
-                  <Trash2 size={ICON_SIZE} strokeWidth={2} aria-hidden="true" />
-                  Remove sold
-                </button>
-                <button
-                  type="button"
-                  className="btn-ghost"
-                  onClick={() => setConfirm({ kind: 'delist-sold' })}
-                  disabled={busy}
-                >
-                  Delist sold elsewhere
-                </button>
-                <button
-                  type="button"
-                  className="btn-secondary"
-                  onClick={() => void handleRefreshLive()}
-                  disabled={busy}
-                >
-                  <RefreshCw size={ICON_SIZE} strokeWidth={2} aria-hidden="true" />
-                  Refresh status
-                </button>
-                <button
-                  type="button"
-                  className="btn-danger-ghost"
-                  onClick={() => setConfirm({ kind: 'delete-selected' })}
-                  disabled={!selectedTabItems.length}
-                >
-                  <Trash2 size={ICON_SIZE} strokeWidth={2} aria-hidden="true" />
-                  Delete selected ({selectedTabItems.length || 0})
-                </button>
+          )}
+          {selectedTabItems.length > 0 && (
+            <div className="manage-selection-actions">
+              {selectionBanner}
+              <div className="manage-selection-toolbar">
+                {activeTab === 'draft' && (
+                  <button type="button" className="btn-primary" onClick={handleMoveDraftToReviewed} disabled={!draftEligibleForReviewed.length}>
+                    {draftEligibleForReviewed.length
+                      ? `Move ${draftEligibleForReviewed.length} eligible to Reviewed`
+                      : 'No selected drafts ready to move'}
+                  </button>
+                )}
+                {activeTab === 'live' && (
+                  <button type="button" className="btn-primary" onClick={handleMoveLiveBackToReady} disabled={!selectedLiveReturnable.length}>
+                    Move {selectedLiveReturnable.length} listed items to Ready
+                  </button>
+                )}
+                <details className="manage-action-menu manage-selection-menu">
+                  <summary><MoreHorizontal size={16} aria-hidden="true" /> More actions</summary>
+                  <div className="manage-menu-content">
+                    <BulkTagSelect selectedItemIds={[...selectedIds]} />
+                    {(activeTab === 'draft' || activeTab === 'reviewed') && <BulkReviewSettings
+                      key={[...selectedIds].sort().join('|')}
+                      items={selectedTabItems}
+                      onUpdate={async (item, updates) => { await applyReviewToItem(item.id, updates); }}
+                    />}
+                    {activeTab === 'draft' && <>
+                      <button type="button" onClick={() => void handleLookupAgain()}>Look up {selectedTabItems.length} selected</button>
+                    </>}
+                    {activeTab === 'reviewed' && (
+                      <button type="button" onClick={() => moveSelected(WORKFLOW_STATUS.Draft, 'Draft')}>
+                        Move {selectedTabItems.length} selected to Draft
+                      </button>
+                    )}
+                    {activeTab === 'ready' && (
+                      <button type="button" onClick={() => moveSelected(WORKFLOW_STATUS.Reviewed, 'Reviewed')}>
+                        Move {selectedTabItems.length} selected to Reviewed
+                      </button>
+                    )}
+                    {activeTab !== 'ready' && (
+                      <button type="button" className="manage-menu-danger" onClick={() => setConfirm({ kind: 'delete-selected' })}>
+                        Delete {selectedTabItems.length} selected
+                      </button>
+                    )}
+                  </div>
+                </details>
               </div>
             </div>
           )}
-        </div>
+        </section>
       )}
 
-      {activeTab === 'draft' && draftReviewMode && filteredItems.length > 0 && (
+      {activeTab === 'draft' && draftReviewMode && !isLoading && (
         <DraftReviewQueue
+          key={JSON.stringify([searchQuery, tagFilter, needsAttentionOnly])}
+          scope={JSON.stringify([searchQuery, tagFilter, needsAttentionOnly])}
+          onExit={() => setDraftReviewMode(false)}
           items={filteredItems}
           onEdit={handleOpenItem}
-          onAccept={handleReviewAccept}
-          onUndoAccept={item => updateItem(item.id, { workflowStatus: WORKFLOW_STATUS.Draft })}
-          canAccept={item => hasConfirmedListingPrice(item.price)}
+          onAccept={async (item, updates) => {
+            await applyReviewToItem(item.id, { ...updates, workflowStatus: WORKFLOW_STATUS.Reviewed });
+          }}
+          onSaveDraft={(item, updates) => applyReviewToItem(item.id, { ...updates, workflowStatus: WORKFLOW_STATUS.Draft })}
+          onUndoAccept={async item => {
+            await applyReviewToItem(item.id, {
+              price: item.price, condition: item.condition, quantity: item.quantity,
+              pricingMode: item.pricingMode, workflowStatus: WORKFLOW_STATUS.Draft,
+            });
+          }}
         />
       )}
 
@@ -1415,6 +1112,9 @@ function ManagePageInner() {
             viewMode={viewMode}
             onSelect={handleOpenItem}
             onRemove={id => setConfirm({ kind: 'remove-row', id })}
+            onUpdate={activeTab === 'draft' || activeTab === 'reviewed'
+              ? async (item, updates) => { await applyReviewToItem(item.id, updates); }
+              : undefined}
             selectable={canSelect}
             selectedIds={selectedIds}
             onToggleSelect={toggleSelect}
@@ -1459,6 +1159,8 @@ function ManagePageInner() {
       {selectedItem && (
         <UserItemModal
           item={selectedItem}
+          relatedItems={relatedItems}
+          onOpenRelated={handleOpenItem}
           readOnly={modalReadOnly}
           onClose={() => setSelectedItem(null)}
           onSave={handleSaveItem}
@@ -1502,8 +1204,8 @@ function ManagePageInner() {
           onSaveAsDraft={
             modalReadOnly
               ? undefined
-              : updates => {
-                  updateItem(selectedItem.id, {
+              : async updates => {
+                  await applyReviewToItem(selectedItem.id, {
                     ...updates,
                     workflowStatus: WORKFLOW_STATUS.Draft,
                   });

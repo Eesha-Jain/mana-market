@@ -202,41 +202,6 @@ export function isItemDraftReady(item: UserItemWithCatalog): boolean {
   );
 }
 
-function sameBarcode(a: string | null | undefined, b: string | null | undefined): boolean {
-  const left = (a || '').replace(/\D/g, '');
-  const right = (b || '').replace(/\D/g, '');
-  if (!/^\d{8,14}$/.test(left) || !/^\d{8,14}$/.test(right)) return false;
-  return left.padStart(14, '0') === right.padStart(14, '0');
-}
-
-export function hasCatalogBarcodeMatch(item: UserItemWithCatalog): boolean {
-  return sameBarcode(item.originalUpc, item.catalog?.upc);
-}
-
-/** Reuse exact cached UPC matches; explicit user retries always bypass the cache. */
-export function findNextLookupCandidate(
-  items: UserItemWithCatalog[],
-  retryIds: ReadonlySet<string> = new Set(),
-  priorityIds: readonly string[] = [],
-): UserItemWithCatalog | undefined {
-  for (const id of priorityIds) {
-    const prioritized = items.find(item => item.id === id);
-    if (!prioritized) continue;
-    if (retryIds.has(id) || isItemIdle(prioritized)) return prioritized;
-  }
-
-  return items.find(item => {
-    if (retryIds.has(item.id)) return true;
-    if (!isItemIdle(item)) return false;
-    return !hasCatalogBarcodeMatch(item);
-  });
-}
-
-/** @deprecated Use findNextLookupCandidate. */
-export function findNextIdleItem(items: UserItemWithCatalog[]): UserItemWithCatalog | undefined {
-  return items.find(i => isItemIdle(i) && !i.catalog);
-}
-
 export function lookupStatusFromMatch(hasCatalog: boolean): LookupStatus {
   return hasCatalog ? LOOKUP_STATUS.Found : LOOKUP_STATUS.NotFound;
 }

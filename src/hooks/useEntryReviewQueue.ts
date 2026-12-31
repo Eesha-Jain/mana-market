@@ -377,38 +377,41 @@ export function useEntryReviewQueue({
 
   /**
    * Import rows straight to Draft, skipping the review modal entirely.
-   * Stubs stay Idle so SearchProcessor looks them up in the background —
+   * Stubs stay Idle so the durable lookup worker picks them up in the background —
    * no sequential Amazon enrich during import.
    * Returns how many stubs were created so the caller can toast.
    */
   const importEntriesAsDrafts = async (
     drafts: EntryReviewDraft[],
-  ): Promise<{ saved: number; failed: number }> => {
+  ): Promise<{ saved: number; failed: number; failedIndices: number[] }> => {
     if (!drafts.length || entrySavingRef.current || entryReviewActiveRef.current) {
-      return { saved: 0, failed: 0 };
+      return { saved: 0, failed: 0, failedIndices: [] };
     }
 
     entrySavingRef.current = true;
     setDraftImportProgress({ done: 0, total: drafts.length });
 
     let saved = 0;
-    let failed = 0;
+    const failedIndices: number[] = [];
+    let nextIndex = 0;
+    let done = 0;
     try {
-      for (let i = 0; i < drafts.length; i++) {
-        const draft = drafts[i]!;
-        setDraftImportProgress({ done: i, total: drafts.length });
-        try {
-          await addItem(
-            draft.query,
-            draft.source,
-            stubOverridesFromDraft(draft, draftPricing),
-          );
-          saved += 1;
-        } catch {
-          failed += 1;
+      const worker = async () => {
+        while (nextIndex < drafts.length) {
+          const i = nextIndex++;
+          const draft = drafts[i]!;
+          try {
+            await addItem(draft.query, draft.source, stubOverridesFromDraft(draft, draftPricing));
+            saved += 1;
+          } catch {
+            failedIndices.push(i);
+          }
+          done += 1;
+          setDraftImportProgress({ done, total: drafts.length });
         }
-      }
-      return { saved, failed };
+      };
+      await Promise.all(Array.from({ length: Math.min(4, drafts.length) }, worker));
+      return { saved, failed: failedIndices.length, failedIndices: failedIndices.sort((a, b) => a - b) };
     } finally {
       entrySavingRef.current = false;
       setDraftImportProgress(null);

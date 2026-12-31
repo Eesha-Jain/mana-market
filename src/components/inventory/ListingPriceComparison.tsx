@@ -1,0 +1,87 @@
+'use client';
+
+import type { Product } from '@/types';
+import {
+  getMarketPriceOptionId,
+  getMarketPriceOptions,
+  getMarketPriceSourceUrl,
+  optionDisplayLabel,
+  formatOfferUpdatedAt,
+} from '@/utils/marketPrice';
+import { formatPrice } from '@/utils/productApi';
+import { EbayComparisons } from './EbayComparisons';
+
+export function ListingPriceComparison({
+  product,
+  price,
+  marketPrice,
+  onUsePrice,
+  selectedSource,
+  onSelectMarketSource,
+}: {
+  product: Product | null | undefined;
+  price: number | null;
+  marketPrice?: number | null;
+  onUsePrice?: (price: number) => void;
+  selectedSource?: string;
+  onSelectMarketSource?: (source: string) => void;
+}) {
+  const options = getMarketPriceOptions(product).filter(option => Number.isFinite(option.price) && option.price > 0);
+  if (!options.length) return <div>
+    <p className="text-muted-sm">No market price available yet.</p>
+    {product?.title && <EbayComparisons key={product.title} title={product.title} />}
+  </div>;
+  const first = options.find(option => option.price === marketPrice) ?? options[0]!;
+  const activeSource = selectedSource ?? getMarketPriceOptionId(first);
+  const difference = price != null && price > 0 ? Math.round((price - first.price) * 100) / 100 : null;
+
+  return (
+    <section className="listing-price-comparison" aria-label="Market price comparison">
+      <div className="comparison-summary">
+        <div><span>Your price</span><strong>{price != null && price > 0 ? formatPrice(price) : 'Not set'}</strong></div>
+        <div><span>{optionDisplayLabel(first)}</span><strong>{formatPrice(first.price)}</strong></div>
+        {difference != null && <div><span>Difference</span><strong>{difference === 0 ? 'Same price' : formatPrice(Math.abs(difference)) + (difference > 0 ? ' above' : ' below')}</strong></div>}
+      </div>
+      <div className="market-source-chips" aria-label="Available market prices">
+        {options.map(option => {
+          const id = getMarketPriceOptionId(option);
+          const selected = id === activeSource;
+          const chip = <><span>{optionDisplayLabel(option)}</span><strong>{formatPrice(option.price)}</strong></>;
+          return onSelectMarketSource ? (
+            <button key={id} type="button" className="market-source-chip" aria-pressed={selected}
+              onClick={() => onSelectMarketSource(id)} title={`Use ${optionDisplayLabel(option)} market price, ${formatPrice(option.price)}`}>
+              {chip}
+            </button>
+          ) : <span key={id} className={`market-source-chip${selected ? ' is-selected' : ''}`}>{chip}</span>;
+        })}
+      </div>
+      <details>
+        <summary>Compare market prices and sources ({options.length})</summary>
+        <ul className="comparison-sources">
+          {options.map(option => {
+            const id = getMarketPriceOptionId(option);
+            const url = getMarketPriceSourceUrl(product, id);
+            const updated = formatOfferUpdatedAt(option.updatedAt);
+            return (
+              <li key={id}>
+                <div>
+                  <strong>{optionDisplayLabel(option)} · {formatPrice(option.price)}</strong>
+                  {option.note && <span>{option.note}</span>}
+                  {option.priceRange && <span>Range {formatPrice(option.priceRange.low)}–{formatPrice(option.priceRange.high)}</span>}
+                  {option.sampleSize != null && <span>{option.sampleSize} offers</span>}
+                  {option.soldCount != null && <span>{option.soldCount} sold</span>}
+                  {updated && <span>{updated}</span>}
+                </div>
+                <div className="comparison-source-actions">
+                  {url && <a href={url} target="_blank" rel="noopener noreferrer">View source ↗</a>}
+                  {onUsePrice && <button type="button" className="btn-secondary btn-sm" onClick={() => onUsePrice(option.price)}>Use price</button>}
+                </div>
+              </li>
+            );
+          })}
+        </ul>
+      </details>
+      {product?.title && <EbayComparisons key={product.title} title={product.title} />}
+    </section>
+  );
+}

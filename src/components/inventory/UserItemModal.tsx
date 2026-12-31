@@ -1,8 +1,9 @@
 'use client';
 
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import type {
   ItemCondition,
+  ImageCandidate,
   MarketPricePreference,
   MarketplaceListing,
   MarketplacePlatform,
@@ -15,11 +16,12 @@ import { ItemModalShell } from '@/components/listings/ItemModalShell';
 import { ProductMatchInsight } from '@/components/review/ProductMatchInsight';
 import { AmbiguousModal } from '@/components/review/AmbiguousModal';
 import { ConfirmDialog } from '@/components/ui/ConfirmDialog';
-import { OriginalInputPanel } from './OriginalInputPanel';
+import { RefreshCw } from 'lucide-react';
 import { TagPicker } from './TagPicker';
+import { ListingPriceComparison } from './ListingPriceComparison';
 import { collectReviewImageCandidates } from '@/utils/review';
 import { useUserSettings } from '@/contexts/UserSettingsContext';
-import { useInventory } from '@/contexts/InventoryContext';
+import { useInventoryActions } from '@/contexts/InventoryContext';
 import { useToast } from '@/contexts/ToastContext';
 import { resolveMarketPricePreference } from '@/utils/settings';
 import { calculateDraftPrice, resolveItemMarketPrice } from '@/utils/pricing';
@@ -29,7 +31,7 @@ import {
   optionDisplayLabel,
   resolveProductMarketSelection,
 } from '@/utils/marketPrice';
-import { formatPrice, resolveSearchParams, searchProduct } from '@/utils/search';
+import { formatPrice } from '@/utils/search';
 import {
   catalogToProduct,
   getDetectedTitle,
@@ -41,6 +43,11 @@ import {
   patchItemListingDescription,
 } from '@/utils/items';
 import { formatSchemaOrDbError } from '@/utils/schemaError';
+import { fetchWithTimeout, searchProduct } from '@/utils/search';
+import { scoreTitleMatch } from '@/lib/search/matchScore';
+import { getAccessToken } from '@/lib/supabase/client';
+
+type RefreshField = 'image' | 'title' | 'description';
 
 export interface UserItemModalNavigation {
   index: number;
@@ -54,8 +61,8 @@ export interface UserItemModalNavigation {
 interface UserItemModalProps {
   item: UserItemWithCatalog;
   onClose: () => void;
-  onSave: (updates: Partial<UserItemWithCatalog>) => void;
-  onSaveAsDraft?: (updates: Partial<UserItemWithCatalog>) => void;
+  onSave: (updates: Partial<UserItemWithCatalog>) => void | Promise<void>;
+  onSaveAsDraft?: (updates: Partial<UserItemWithCatalog>) => void | Promise<void>;
   /** Called after an in-modal Amazon/UPC refresh updates the item. */
   onItemUpdated?: (item: UserItemWithCatalog) => void;
   saveAsDraftLabel?: string;
@@ -66,6 +73,8 @@ interface UserItemModalProps {
   /** Move a live listing back to Ready to export. */
   onReturnToReady?: () => void;
   navigation?: UserItemModalNavigation;
+  relatedItems?: UserItemWithCatalog[];
+  onOpenRelated?: (item: UserItemWithCatalog) => void;
 }
 
 function findPendingGuidedListing(
@@ -92,9 +101,11 @@ export function UserItemModal({
   onUnlockEdit,
   onReturnToReady,
   navigation,
+  relatedItems = [],
+  onOpenRelated,
 }: UserItemModalProps) {
   const { settings } = useUserSettings();
-  const { applyReviewToItem, updateItem, clearLookupRetry } = useInventory();
+  const { applyReviewToItem, updateItem, requestLookupRetry } = useInventoryActions();
   const toast = useToast();
   const product = useMemo(() => catalogToProduct(item.catalog, item), [item]);
 
@@ -117,6 +128,9 @@ export function UserItemModal({
     preferredImageSource: item.preferredImageSource ?? 'catalog',
   }));
   const [refreshing, setRefreshing] = useState(false);
+  const [refreshingField, setRefreshingField] = useState<RefreshField | null>(null);
+  const [refreshedImages, setRefreshedImages] = useState<ImageCandidate[]>([]);
+  const fieldRequest = useRef(0);
   const [searchQuery, setSearchQuery] = useState(item.query);
   const [lookupMessage, setLookupMessage] = useState<string | null>(null);
   /** Candidates from the last ambiguous refresh — kept so "Change" stays available. */
@@ -126,6 +140,8 @@ export function UserItemModal({
   const [matchStale, setMatchStale] = useState(false);
   const [discardConfirmOpen, setDiscardConfirmOpen] = useState(false);
   const [pendingNav, setPendingNav] = useState<'prev' | 'next' | null>(null);
+  const [pendingRelated, setPendingRelated] = useState<UserItemWithCatalog | null>(null);
+  const [saving, setSaving] = useState(false);
 
   const isDirty = useMemo(() => {
     if (readOnly) return false;
@@ -177,10 +193,15 @@ export function UserItemModal({
     [item, product],
   );
 
-  const imageCandidates = useMemo(
-    () => collectReviewImageCandidates(reviewData, product, item.userImageUrl ?? undefined),
-    [reviewData, product, item.userImageUrl],
-  );
+  const imageCandidates = useMemo(() => {
+    const existing = collectReviewImageCandidates(reviewData, product, item.userImageUrl ?? undefined);
+    const seen = new Set<string>();
+    return [...refreshedImages, ...existing].filter(candidate => {
+      if (seen.has(candidate.url)) return false;
+      seen.add(candidate.url);
+      return true;
+    });
+  }, [reviewData, product, item.userImageUrl, refreshedImages]);
 
   const marketPrice = useMemo(
     () => resolveItemMarketPrice(item, marketPricePreference, selectedMarketPriceSource ?? null),
@@ -212,6 +233,9 @@ export function UserItemModal({
 
   // Reset form when navigating to another item.
   useEffect(() => {
+    fieldRequest.current += 1;
+    setRefreshingField(null);
+    setRefreshedImages([]);
     setTitle(getItemTitle(item));
     setDescription(getItemListingDescription(item));
     setQuantity(item.quantity);
@@ -232,6 +256,7 @@ export function UserItemModal({
     setMatchStale(false);
     setDiscardConfirmOpen(false);
     setPendingNav(null);
+    setPendingRelated(null);
   }, [item.id]); // eslint-disable-line react-hooks/exhaustive-deps -- intentional reset on id change
 
   // Keep search field in sync when the saved query changes (e.g. after Look up
@@ -241,6 +266,25 @@ export function UserItemModal({
     if (refreshing) return;
     setSearchQuery(item.query);
   }, [item.query, refreshing]);
+
+  useEffect(() => {
+    if (item.lookupStatus === LOOKUP_STATUS.Ambiguous && item.lookupCandidates?.length) {
+      setAmbiguousOptions(item.lookupCandidates);
+      setPickerOpen(true);
+      setLookupMessage(`Found ${item.lookupCandidates.length} possible matches — pick the right one.`);
+      setMatchStale(Boolean(item.catalog));
+    } else if (item.lookupStatus === LOOKUP_STATUS.NotFound) {
+      setAmbiguousOptions(null);
+      setMatchStale(Boolean(item.catalog));
+      setLookupMessage('No online match found. You can still edit details manually.');
+    } else if (item.lookupStatus === LOOKUP_STATUS.Unavailable) {
+      setLookupMessage('The lookup provider was unavailable. You can retry this item.');
+    } else if (item.lookupStatus === LOOKUP_STATUS.Found) {
+      setMatchStale(false);
+      setAmbiguousOptions(null);
+      setLookupMessage(null);
+    }
+  }, [item.id, item.lookupStatus, item.lookupCandidates, item.catalog]);
 
   useEffect(() => {
     if (!navigation) return;
@@ -398,71 +442,91 @@ export function UserItemModal({
     setLookupMessage(null);
 
     try {
-      // Claim the lookup so SearchProcessor won't start (or will skip overwrite),
-      // and persist a better query for later retries.
-      clearLookupRetry(item.id);
-      updateItem(item.id, {
-        query: trimmedQuery,
-        lookupStatus: LOOKUP_STATUS.Searching,
-      });
-
-      const { query, upc, sku } = resolveSearchParams(trimmedQuery, {
-        originalUpc: item.originalUpc ?? undefined,
-        originalSku: item.originalSku ?? undefined,
-      });
-      const result = await searchProduct(query, upc, sku, { forceRefresh: true });
-
-      if (result.type === 'found') {
-        await applyMatchedProduct(result.product);
-        return;
-      }
-
-      if (result.type === 'ambiguous') {
-        // Drop the stale catalog so the UI stops showing a match we couldn't confirm.
-        const next = await applyReviewToItem(item.id, {
-          query: trimmedQuery,
-          lookupStatus: LOOKUP_STATUS.Ambiguous,
-          clearCatalog: true,
-        });
-        setAmbiguousOptions(result.results);
-        setPickerOpen(true);
-        setMatchStale(true);
-        setLookupMessage(
-          result.reason
-            ? `${result.reason} Pick from ${result.results.length} candidates.`
-            : `Found ${result.results.length} possible matches — pick the right one.`,
-        );
-        onItemUpdated?.(next);
-        return;
-      }
-
-      if (result.type === 'not_found') {
-        const next = await applyReviewToItem(item.id, {
-          query: trimmedQuery,
-          lookupStatus: LOOKUP_STATUS.NotFound,
-          clearCatalog: true,
-        });
-        const message = 'No online match found. You can still edit details manually.';
-        setMatchStale(true);
-        setLookupMessage(message);
-        onItemUpdated?.(next);
-        toast.info(message);
-        return;
-      }
-
-      const reason = result.reason || 'Product lookup is unavailable.';
-      setLookupMessage(reason);
-      toast.error(reason);
-      updateItem(item.id, { lookupStatus: LOOKUP_STATUS.Unavailable });
+      // Query update, stale-job cancellation, and new job creation are atomic.
+      await requestLookupRetry(item.id, { query: trimmedQuery, prioritize: true });
+      setLookupMessage('Lookup queued. This item is next in line.');
     } catch (err) {
       const message = formatSchemaOrDbError(err, 'Lookup failed.');
       setLookupMessage(message);
       toast.error(message);
-      updateItem(item.id, { lookupStatus: LOOKUP_STATUS.Unavailable });
     } finally {
       setRefreshing(false);
     }
   };
+
+  const refreshField = async (field: RefreshField) => {
+    if (readOnly || refreshingField) return;
+    const query = product?.title?.trim() || searchQuery.trim() || item.query.trim();
+    if (!query && !itemUpc) {
+      toast.info('Add a product name or barcode first.');
+      return;
+    }
+    const request = ++fieldRequest.current;
+    setRefreshingField(field);
+    try {
+      if (field === 'image') {
+        const token = await getAccessToken();
+        const response = await fetchWithTimeout('/api/search/images', {
+          method: 'POST',
+          timeoutMs: 30_000,
+          headers: {
+            'Content-Type': 'application/json',
+            ...(token ? { Authorization: `Bearer ${token}` } : {}),
+          },
+          body: JSON.stringify({ title: query === itemUpc ? '' : query, upc: itemUpc }),
+        });
+        if (!response.ok) throw new Error('Image search failed.');
+        const result = await response.json() as { candidates?: ImageCandidate[]; unavailable?: boolean };
+        if (request !== fieldRequest.current) return;
+        if (!result.candidates?.length) {
+          toast.info(result.unavailable ? 'Some image sources are unavailable. Try again later.' : 'No new matching images found.');
+          return;
+        }
+        setRefreshedImages(result.candidates);
+        toast.success('Images refreshed. Choose an image to use it.');
+      } else {
+        const result = await searchProduct(query, itemUpc ?? undefined, item.originalSku ?? undefined, { forceRefresh: true });
+        if (request !== fieldRequest.current) return;
+        if (result.type !== 'found') {
+          toast.info(result.type === 'unavailable' ? result.reason : 'No clear product match. Your field was kept.');
+          return;
+        }
+        const match = scoreTitleMatch(query, result.product.title, {
+          upcMatches: Boolean(itemUpc && result.product.upc &&
+            itemUpc.replace(/^0+/, '') === result.product.upc.replace(/^0+/, '')),
+        });
+        if (match.score < 0.6 || match.typeConflict !== 'none' || match.quantityConflict) {
+          toast.info('The returned product does not clearly match. Your field was kept.');
+          return;
+        }
+        const value = result.product[field].trim();
+        if (!value) {
+          toast.info(`No ${field} found. Your field was kept.`);
+          return;
+        }
+        if (field === 'title') setTitle(value);
+        else setDescription(value);
+        toast.success(`${field === 'title' ? 'Title' : 'Description'} refreshed. Save to keep the change.`);
+      }
+    } catch (err) {
+      if (request === fieldRequest.current) toast.error(err instanceof Error ? err.message : 'Refresh failed.');
+    } finally {
+      if (request === fieldRequest.current) setRefreshingField(null);
+    }
+  };
+
+  const fieldAction = (field: RefreshField) => readOnly ? undefined : (
+    <button
+      type="button"
+      className="field-refresh-button"
+      disabled={refreshingField !== null}
+      onClick={() => void refreshField(field)}
+      aria-label={`Refresh ${field} from product match`}
+      title={`Refresh ${field} from product match`}
+    >
+      <RefreshCw size={15} aria-hidden="true" className={refreshingField === field ? 'is-spinning' : undefined} />
+    </button>
+  );
 
   const handleSelectAmbiguous = async (selected: Product) => {
     setPickerOpen(false);
@@ -500,21 +564,36 @@ export function UserItemModal({
     };
   };
 
-  const handleSave = () => {
+  const handleSave = async (next = false) => {
     if (saveBlockedReason) {
       toast.info(saveBlockedReason);
       return;
     }
-    onSave(buildUpdates());
-    onClose();
+    if (saving) return;
+    setSaving(true);
+    try {
+      await onSave(buildUpdates());
+      if (next && navigation?.hasNext) navigation.onNext();
+      else onClose();
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : 'Could not save this listing.');
+    } finally {
+      setSaving(false);
+    }
   };
 
-  const handleSaveAsDraft = () => {
-    if (!onSaveAsDraft) return;
-    onSaveAsDraft(buildUpdates());
+  const handleSaveAsDraft = async () => {
+    if (!onSaveAsDraft || saving) return;
+    setSaving(true);
+    try {
+      await onSaveAsDraft(buildUpdates());
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : 'Could not save this draft.');
+    } finally {
+      setSaving(false);
+    }
   };
 
-  const matchUncertain = !product || matchStale || Boolean(ambiguousOptions?.length);
   const lookupPending =
     item.lookupStatus === LOOKUP_STATUS.Idle || item.lookupStatus === LOOKUP_STATUS.Searching;
   const pendingMessage =
@@ -541,6 +620,7 @@ export function UserItemModal({
       overlayClassName="modal-overlay--entry-review"
       modalClassName="photo-review-modal item-edit-modal"
       layout="split"
+      compactEditor
       title="Edit item"
       subtitle={
         readOnly
@@ -549,7 +629,9 @@ export function UserItemModal({
             : onUnlockEdit
               ? 'Queued for export. Edit to move back to Reviewed.'
               : 'This listing is locked.'
-          : 'Update listing details, match, and price.'
+          : <span className="manage-original-source-text" title={`Original text: ${item.originalInput?.trim() || item.query || 'No original text saved'}`}>
+              <strong>Original text:</strong> {item.originalInput?.trim() || item.query || 'No original text saved'}
+            </span>
       }
       batchProgress={
         navigation && navigation.total > 1
@@ -614,33 +696,37 @@ export function UserItemModal({
           </div>
         ) : undefined
       }
-      imageMissingBanner={
-        imageSelection.selectedUrls.length === 0 ? (
-          <div className="product-image-missing-banner">
-            No image selected — click images below or upload your own.
-          </div>
-        ) : undefined
-      }
       imageCandidates={imageCandidates}
+      imageActions={fieldAction('image')}
+      titleActions={fieldAction('title')}
+      descriptionActions={fieldAction('description')}
       imageSelection={imageSelection}
       onImageChange={setImageSelection}
       imageAlt={title || 'Product'}
-      beforeForm={
-        <OriginalInputPanel
-          item={item}
-          defaultOpen={matchUncertain}
-          warning={
-            matchUncertain
-              ? lookupMessage ??
-                (matchStale
-                  ? 'The last refresh could not confirm this match — compare against your input.'
-                  : !product
-                    ? 'No online match — compare against your input before saving.'
-                    : 'Multiple matches available — compare against your input before saving.')
-              : undefined
-          }
-        />
-      }
+      beforeForm={<>
+        <ListingPriceComparison product={product} price={finalPrice} marketPrice={marketPrice}
+          selectedSource={selectedMarketPriceSource}
+          onSelectMarketSource={readOnly ? undefined : source => {
+            setSelectedMarketPriceSource(source);
+            setMarketPricePreference('show_all');
+          }}
+          onUsePrice={readOnly ? undefined : price => {
+          setPricingMode('manual');
+          setManualPrice(price);
+        }} />
+        {relatedItems.length > 0 && <details className="editor-section">
+          <summary>Similar inventory listings ({relatedItems.length})</summary>
+          <ul className="comparison-sources">
+            {relatedItems.map(related => <li key={related.id}>
+              <div><strong>{getItemTitle(related)}</strong><span>${related.price.toFixed(2)} · Qty {related.quantity} · {related.workflowStatus}</span></div>
+              {onOpenRelated && <button type="button" className="btn-secondary btn-sm" onClick={() => {
+                if (isDirty) { setPendingRelated(related); setDiscardConfirmOpen(true); }
+                else onOpenRelated(related);
+              }}>Open listing</button>}
+            </li>)}
+          </ul>
+        </details>}
+      </>}
       afterForm={<TagPicker userItemId={item.id} readOnly={readOnly} />}
       titleValue={title}
       onTitleChange={setTitle}
@@ -660,6 +746,7 @@ export function UserItemModal({
       onQuantityChange={setQuantity}
       matchInsight={
         <ProductMatchInsight
+          compact
           product={product}
           marketPrice={marketPrice}
           marketSourceLabel={marketSourceLabel}
@@ -706,16 +793,20 @@ export function UserItemModal({
       }
       onDelete={readOnly ? undefined : onDelete}
       footerBefore={
-        !readOnly && onSaveAsDraft ? (
+        !readOnly ? <div className="manage-workspace-actions">
+          {onSaveAsDraft && (
           <button type="button" className="btn-link" onClick={handleSaveAsDraft}>
             {saveAsDraftLabel ?? 'Save as draft'}
           </button>
-        ) : undefined
+          )}
+          {navigation?.hasNext && <button type="button" className="btn-secondary" disabled={saving || !!saveBlockedReason} onClick={() => void handleSave(true)}>Save &amp; next</button>}
+        </div> : undefined
       }
       secondaryLabel={readOnly ? 'Close' : 'Cancel'}
       onSecondary={requestClose}
       primaryLabel={readOnly ? undefined : primaryLabel}
-      onPrimary={readOnly ? undefined : handleSave}
+      onPrimary={readOnly ? undefined : () => void handleSave()}
+      primaryBusy={saving}
       primaryDisabledReason={readOnly ? undefined : saveBlockedReason}
     />
 
@@ -723,7 +814,11 @@ export function UserItemModal({
       <AmbiguousModal
         query={item.query}
         results={ambiguousOptions}
-        subtitle={`${lookupMessage ? `${lookupMessage} ` : ''}Choosing one updates this listing's details and price.`}
+        subtitle={
+          item.source === 'csv'
+            ? `Original spreadsheet text: ${item.originalInput?.trim() || item.query}`
+            : `${lookupMessage ? `${lookupMessage} ` : ''}Choosing one updates this listing's details and price.`
+        }
         overlayClassName="modal-overlay--stacked"
         onSelect={product => void handleSelectAmbiguous(product)}
         onClose={() => setPickerOpen(false)}
@@ -734,7 +829,7 @@ export function UserItemModal({
       <ConfirmDialog
         title="Discard changes?"
         message={
-          pendingNav
+          pendingNav || pendingRelated
             ? 'You have unsaved edits. Discard them and switch items?'
             : 'You have unsaved edits on this item. Close without saving?'
         }
@@ -743,13 +838,17 @@ export function UserItemModal({
         onConfirm={() => {
           setDiscardConfirmOpen(false);
           const dir = pendingNav;
+          const related = pendingRelated;
           setPendingNav(null);
-          if (dir === 'prev') navigation?.onPrev();
+          setPendingRelated(null);
+          if (related) onOpenRelated?.(related);
+          else if (dir === 'prev') navigation?.onPrev();
           else if (dir === 'next') navigation?.onNext();
           else onClose();
         }}
         onCancel={() => {
           setPendingNav(null);
+          setPendingRelated(null);
           setDiscardConfirmOpen(false);
         }}
       />

@@ -1,6 +1,7 @@
 'use client';
 
 import type { ChangeEvent, DragEvent, KeyboardEvent, RefObject } from 'react';
+import { useState } from 'react';
 import {
   getDuplicateMappingWarnings,
   type RawParsedTable,
@@ -69,6 +70,7 @@ export function CsvImportPanel({
   onFileInput,
 }: CsvImportPanelProps) {
   const busy = entryReviewActive || !!importingDrafts;
+  const [showAllRows, setShowAllRows] = useState(false);
 
   const openFilePicker = () => {
     if (busy) return;
@@ -150,10 +152,11 @@ export function CsvImportPanel({
                   <th>SKU</th>
                   <th>Qty</th>
                   <th>Condition</th>
+                  <th>Price</th>
                 </tr>
               </thead>
               <tbody>
-                {csvPreview.slice(0, 12).map((row, i) => (
+                {csvPreview.slice(0, showAllRows ? undefined : 12).map((row, i) => (
                   <tr key={i}>
                     <td className="text-muted">{i + 1}</td>
                     <td><span style={{ fontWeight: 500 }}>{row.displayName}</span></td>
@@ -161,14 +164,18 @@ export function CsvImportPanel({
                     <td className="text-muted">{row.sku || '—'}</td>
                     <td>{row.quantity || '1'}</td>
                     <td>{row.condition || '—'}</td>
+                    <td>{row.price || '—'}</td>
                   </tr>
                 ))}
               </tbody>
             </table>
             {csvPreview.length > 12 && (
-              <p className="csv-preview-more">…and {csvPreview.length - 12} more rows</p>
+              <button type="button" className="btn-link btn-sm" aria-expanded={showAllRows} onClick={() => setShowAllRows(value => !value)}>
+                {showAllRows ? 'Show fewer rows' : `Show all ${csvPreview.length} rows`}
+              </button>
             )}
           </div>
+          <p className="tab-hint">Import drafts to review and price them in Manage. Your original row is kept with each item.</p>
           <div className="tab-actions">
             {onImportAsDrafts && (
               <button

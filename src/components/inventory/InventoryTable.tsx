@@ -1,202 +1,166 @@
 'use client';
 
+import { useEffect, useState } from 'react';
+import { Columns3 } from 'lucide-react';
 import type { UserItemWithCatalog } from '@/types';
 import { MARKETPLACE_LABELS } from '@/types';
-import { getItemTitle, getItemUpc } from '@/utils/items';
-import { getLookupStatusLabel, getWorkflowStatusLabel } from '@/utils/items';
+import { getItemImageUrl, getItemTitle, getItemUpc } from '@/utils/items';
+import { resolveItemMarketPrice } from '@/utils/marketPrice';
 import { ItemTagBadges } from './ItemTagBadges';
+import { InlineInventoryValue } from './InlineInventoryValue';
+import { getAttentionLabel, getAttentionTone, type QuickItemUpdates } from './inventoryPresentation';
 
 export type InventorySortField = 'title' | 'price' | 'quantity' | 'updated';
 export type InventorySortDir = 'asc' | 'desc';
 
-interface InventoryTableProps {
+type OptionalColumn = 'price' | 'quantity' | 'attention' | 'market' | 'upc' | 'tags' | 'platforms' | 'updated';
+type ColumnVisibility = Record<OptionalColumn, boolean>;
+
+const COLUMN_PREFERENCE_KEY = 'mana-market:manage-table-columns:v1';
+const DEFAULT_COLUMNS: ColumnVisibility = {
+  price: true,
+  quantity: true,
+  attention: true,
+  market: true,
+  upc: true,
+  tags: true,
+  platforms: true,
+  updated: true,
+};
+
+const COLUMN_LABELS: Record<OptionalColumn, string> = {
+  price: 'Your price',
+  quantity: 'Quantity',
+  attention: 'Needs attention',
+  market: 'Market price',
+  upc: 'UPC',
+  tags: 'Tags',
+  platforms: 'Platforms',
+  updated: 'Updated',
+};
+
+export interface InventoryTableProps {
   items: UserItemWithCatalog[];
   onSelect: (item: UserItemWithCatalog) => void;
-  onRemove: (id: string) => void;
+  onUpdate?: (item: UserItemWithCatalog, updates: QuickItemUpdates) => Promise<void>;
   selectedIds?: Set<string>;
   onToggleSelect?: (id: string) => void;
   onToggleSelectAll?: () => void;
   selectable?: boolean;
-  allowRemove?: boolean;
   sortField?: InventorySortField;
   sortDir?: InventorySortDir;
   onSortChange?: (field: InventorySortField) => void;
-}
-
-function ariaSortValue(
-  field: InventorySortField,
-  sortField?: InventorySortField,
-  sortDir?: InventorySortDir,
-): 'ascending' | 'descending' | 'none' {
-  if (sortField !== field) return 'none';
-  return sortDir === 'asc' ? 'ascending' : 'descending';
-}
-
-function SortHeader({
-  label,
-  field,
-  sortField,
-  sortDir,
-  onSortChange,
-}: {
-  label: string;
-  field: InventorySortField;
-  sortField?: InventorySortField;
-  sortDir?: InventorySortDir;
-  onSortChange?: (field: InventorySortField) => void;
-}) {
-  const active = sortField === field;
-  const indicator = active ? (sortDir === 'asc' ? ' ↑' : ' ↓') : '';
-
-  if (!onSortChange) {
-    return <th>{label}</th>;
-  }
-
-  return (
-    <th aria-sort={ariaSortValue(field, sortField, sortDir)}>
-      <button
-        type="button"
-        className={`items-table-sort${active ? ' items-table-sort--active' : ''}`}
-        onClick={() => onSortChange(field)}
-      >
-        {label}
-        {indicator}
-      </button>
-    </th>
-  );
 }
 
 export function InventoryTable({
-  items,
-  onSelect,
-  onRemove,
-  selectedIds,
-  onToggleSelect,
-  onToggleSelectAll,
-  selectable = false,
-  allowRemove = true,
-  sortField,
-  sortDir,
-  onSortChange,
+  items, onSelect, onUpdate, selectedIds, onToggleSelect, onToggleSelectAll,
+  selectable = false, sortField, sortDir, onSortChange,
 }: InventoryTableProps) {
-  const allSelected = selectable && items.length > 0 && items.every(i => selectedIds?.has(i.id));
-  const someSelected =
-    selectable && items.length > 0 && !allSelected && items.some(i => selectedIds?.has(i.id));
+  const [visibleColumns, setVisibleColumns] = useState<ColumnVisibility>(DEFAULT_COLUMNS);
+  const [preferencesLoaded, setPreferencesLoaded] = useState(false);
+  useEffect(() => {
+    try {
+      const saved = window.localStorage.getItem(COLUMN_PREFERENCE_KEY);
+      if (saved) {
+        const parsed = JSON.parse(saved) as Partial<ColumnVisibility>;
+        setVisibleColumns(current => ({
+          ...current,
+          ...Object.fromEntries(Object.keys(DEFAULT_COLUMNS).map(key => [key, typeof parsed[key as OptionalColumn] === 'boolean' ? parsed[key as OptionalColumn] : current[key as OptionalColumn]])),
+        }));
+      }
+    } catch {
+      // Keep the all-columns default if storage is unavailable or malformed.
+    } finally {
+      setPreferencesLoaded(true);
+    }
+  }, []);
+  useEffect(() => {
+    if (!preferencesLoaded) return;
+    try {
+      window.localStorage.setItem(COLUMN_PREFERENCE_KEY, JSON.stringify(visibleColumns));
+    } catch {
+      // The visible choice still works for this session when storage is unavailable.
+    }
+  }, [preferencesLoaded, visibleColumns]);
 
+  const toggleColumn = (column: OptionalColumn) => {
+    setVisibleColumns(current => ({ ...current, [column]: !current[column] }));
+  };
+  const showAllColumns = () => setVisibleColumns(DEFAULT_COLUMNS);
+  const allSelected = selectable && items.length > 0 && items.every(i => selectedIds?.has(i.id));
+  const someSelected = selectable && !allSelected && items.some(i => selectedIds?.has(i.id));
+  const sortHeader = (label: string, field: InventorySortField) => (
+    <th scope="col" aria-sort={sortField === field ? sortDir === 'asc' ? 'ascending' : 'descending' : 'none'}>
+      {onSortChange ? <button type="button" className="items-table-sort" onClick={() => onSortChange(field)}>
+        {label}{sortField === field ? sortDir === 'asc' ? ' ↑' : ' ↓' : ''}
+      </button> : label}
+    </th>
+  );
   return (
-    <div className="items-table-wrapper">
-      <table className="items-table">
-        <thead>
-          <tr>
-            {selectable && (
-              <th style={{ width: 40 }}>
-                <input
-                  type="checkbox"
-                  checked={allSelected}
-                  ref={el => {
-                    if (el) el.indeterminate = someSelected;
-                  }}
-                  onChange={() => onToggleSelectAll?.()}
-                  aria-label="Select all on this page"
-                />
-              </th>
-            )}
-            <SortHeader
-              label="Title"
-              field="title"
-              sortField={sortField}
-              sortDir={sortDir}
-              onSortChange={onSortChange}
-            />
-            <th>UPC</th>
-            <SortHeader
-              label="Price"
-              field="price"
-              sortField={sortField}
-              sortDir={sortDir}
-              onSortChange={onSortChange}
-            />
-            <SortHeader
-              label="Qty"
-              field="quantity"
-              sortField={sortField}
-              sortDir={sortDir}
-              onSortChange={onSortChange}
-            />
-            <th>Tags</th>
-            <th>Status</th>
-            <th>Lookup</th>
-            <th>Platforms</th>
-            <SortHeader
-              label="Updated"
-              field="updated"
-              sortField={sortField}
-              sortDir={sortDir}
-              onSortChange={onSortChange}
-            />
-            {allowRemove && <th />}
-          </tr>
-        </thead>
-        <tbody>
-          {items.map(item => {
-            const upc = getItemUpc(item);
-            const updated = item.updatedAt
-              ? new Date(item.updatedAt).toLocaleDateString()
-              : '—';
-            return (
-              <tr
-                key={item.id}
-                className="row--clickable"
-                onClick={() => onSelect(item)}
-              >
-                {selectable && (
-                  <td onClick={e => e.stopPropagation()}>
-                    <input
-                      type="checkbox"
-                      checked={selectedIds?.has(item.id) ?? false}
-                      onChange={() => onToggleSelect?.(item.id)}
-                      aria-label={`Select ${getItemTitle(item)}`}
-                    />
-                  </td>
-                )}
-                <td>
-                  <span style={{ fontWeight: 500 }}>{getItemTitle(item)}</span>
-                </td>
-                <td className="text-muted" title={upc ?? undefined}>
-                  {upc ?? '—'}
-                </td>
-                <td>${item.price.toFixed(2)}</td>
-                <td>{item.quantity}</td>
-                <td onClick={e => e.stopPropagation()}>
-                  <ItemTagBadges userItemId={item.id} />
-                </td>
-                <td>{getWorkflowStatusLabel(item.workflowStatus)}</td>
-                <td className="text-muted">{getLookupStatusLabel(item.lookupStatus)}</td>
-                <td className="text-muted">
-                  {Object.keys(item.marketplaceListings)
-                    .map(p => MARKETPLACE_LABELS[p as keyof typeof MARKETPLACE_LABELS] ?? p)
-                    .join(', ') || '—'}
-                </td>
-                <td className="text-muted">{updated}</td>
-                {allowRemove && (
-                  <td>
-                    <button
-                      type="button"
-                      className="btn-ghost btn-sm"
-                      onClick={e => {
-                        e.stopPropagation();
-                        onRemove(item.id);
-                      }}
-                    >
-                      Remove
-                    </button>
-                  </td>
-                )}
-              </tr>
-            );
-          })}
-        </tbody>
-      </table>
+    <div className="inventory-table-view">
+      <div className="table-view-tools">
+        <details className="table-columns-menu">
+          <summary><Columns3 size={15} aria-hidden="true" /> Columns</summary>
+          <div className="table-columns-popover">
+            <div className="table-columns-heading">
+              <strong>Visible columns</strong>
+              <button type="button" className="btn-link btn-sm" onClick={showAllColumns}>Show all</button>
+            </div>
+            {(Object.keys(COLUMN_LABELS) as OptionalColumn[]).map(column => (
+              <label className="table-column-option" key={column}>
+                <input type="checkbox" checked={visibleColumns[column]} onChange={() => toggleColumn(column)} />
+                <span>{COLUMN_LABELS[column]}</span>
+              </label>
+            ))}
+            <p className="text-muted-sm">Your choices are saved on this device.</p>
+          </div>
+        </details>
+      </div>
+      <div className="items-table-wrapper" role="region" aria-label="Inventory table; scroll horizontally for more columns" tabIndex={0}>
+        <table className="items-table manage-inventory-table">
+          <thead><tr>
+            {selectable && <th scope="col"><input type="checkbox" checked={allSelected}
+              ref={el => { if (el) el.indeterminate = someSelected; }}
+              onChange={() => onToggleSelectAll?.()} aria-label="Select all on this page" /></th>}
+            {sortHeader('Listing', 'title')}
+            {visibleColumns.price && sortHeader('Your price', 'price')}
+            {visibleColumns.quantity && sortHeader('Qty', 'quantity')}
+            {visibleColumns.attention && <th scope="col">Needs attention</th>}
+            {visibleColumns.market && <th scope="col">Market</th>}
+            {visibleColumns.upc && <th scope="col">UPC</th>}
+            {visibleColumns.tags && <th scope="col">Tags</th>}
+            {visibleColumns.platforms && <th scope="col">Platforms</th>}
+            {visibleColumns.updated && sortHeader('Updated', 'updated')}
+          </tr></thead>
+          <tbody>{items.map(item => {
+            const attention = getAttentionLabel(item);
+            const attentionTone = getAttentionTone(item);
+            const market = resolveItemMarketPrice(item);
+            const image = getItemImageUrl(item);
+            return <tr key={item.id} className={selectedIds?.has(item.id) ? 'inventory-row-selected' : ''}>
+              {selectable && <td><input type="checkbox" checked={selectedIds?.has(item.id) ?? false}
+                onChange={() => onToggleSelect?.(item.id)} aria-label={`Select ${getItemTitle(item)}`} /></td>}
+              <td>
+                <div className="manage-listing-cell">
+                  {image ? <img className="manage-listing-thumb" src={image} alt="" loading="lazy" /> : null}
+                  <div className="manage-listing-copy">
+                    <button type="button" className="inventory-title-button" onClick={() => onSelect(item)}>{getItemTitle(item)}</button>
+                    <span className="manage-listing-meta">{item.condition || 'Condition not set'}</span>
+                  </div>
+                </div>
+              </td>
+              {visibleColumns.price && <td className="manage-price-cell">{onUpdate ? <InlineInventoryValue item={item} field="price" onUpdate={onUpdate} /> : item.price > 0 ? `$${item.price.toFixed(2)}` : '—'}</td>}
+              {visibleColumns.quantity && <td>{onUpdate ? <InlineInventoryValue item={item} field="quantity" onUpdate={onUpdate} /> : item.quantity}</td>}
+              {visibleColumns.attention && <td>{attention ? <span className={`inventory-attention inventory-attention--${attentionTone}`}>{attention}</span> : <span className="text-muted">—</span>}</td>}
+              {visibleColumns.market && <td>{market != null ? `$${market.toFixed(2)}` : '—'}</td>}
+              {visibleColumns.upc && <td>{getItemUpc(item) ?? '—'}</td>}
+              {visibleColumns.tags && <td><ItemTagBadges userItemId={item.id} /></td>}
+              {visibleColumns.platforms && <td>{Object.keys(item.marketplaceListings).map(p => MARKETPLACE_LABELS[p as keyof typeof MARKETPLACE_LABELS] ?? p).join(', ') || '—'}</td>}
+              {visibleColumns.updated && <td>{item.updatedAt ? new Date(item.updatedAt).toLocaleDateString() : '—'}</td>}
+            </tr>;
+          })}</tbody>
+        </table>
+      </div>
     </div>
   );
 }

@@ -100,6 +100,7 @@ export type ItemStatus = LookupStatus;
 export type ImageCandidateSource =
   | 'amazon_catalog'
   | 'upc_catalog'
+  | 'ebay_catalog'
   | 'user_upload'
   | 'user_photo';
 
@@ -221,6 +222,8 @@ export interface UserItem {
   category: string | null;
   workflowStatus: WorkflowStatus;
   lookupStatus: LookupStatus;
+  /** Candidate products from the latest ambiguous lookup job. */
+  lookupCandidates?: Product[];
   pricingMode: PricingMode;
   percentBelow: number;
   pricingSource: PricingSource;
@@ -243,6 +246,41 @@ export interface UserItem {
 /** User item joined with communal catalog data for display. */
 export interface UserItemWithCatalog extends UserItem {
   catalog: CatalogItem | null;
+}
+
+export type LookupJobStatus =
+  | 'queued'
+  | 'running'
+  | 'found'
+  | 'ambiguous'
+  | 'not_found'
+  | 'unavailable'
+  | 'cancelled';
+
+export interface LookupJob {
+  id: string;
+  userId: string;
+  userItemId: string;
+  status: LookupJobStatus;
+  priority: number;
+  requestedAt: string;
+  startedAt: string | null;
+  finishedAt: string | null;
+  nextAttemptAt: string;
+  attemptCount: number;
+  leaseToken: string | null;
+  querySnapshot: string;
+  upcSnapshot: string | null;
+  skuSnapshot: string | null;
+  forceRefresh: boolean;
+  result: unknown;
+  lastError: unknown;
+}
+
+export interface LookupQueueSnapshot {
+  queued: LookupJob[];
+  recent: LookupJob[];
+  paused: boolean;
 }
 
 /** User-defined inventory tag (assignments live in TagsContext). */

@@ -494,10 +494,10 @@ async function buildLabelPhotoReviewData(
 }
 
 export const UPLOAD_TABS = [
-  { id: 'single', label: 'Single Entry' },
-  { id: 'bulk', label: 'Bulk Names' },
-  { id: 'csv', label: 'CSV / Spreadsheet' },
-  { id: 'photo', label: 'Photo Scan' },
+  { id: 'bulk', label: 'Paste a list' },
+  { id: 'csv', label: 'Spreadsheet' },
+  { id: 'photo', label: 'Scan photos' },
+  { id: 'single', label: 'One item' },
 ] as const;
 
 export type UploadTabId = (typeof UPLOAD_TABS)[number]['id'];

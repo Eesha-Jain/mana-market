@@ -1,6 +1,7 @@
 import 'server-only';
 
 import type { AmazonProductData } from '@/lib/search/amazonClient';
+import { rankCandidates } from '@/lib/search/matchScore';
 
 interface SealedProductRow {
   name: string;
@@ -11,6 +12,9 @@ interface SealedProductRow {
 
 let productsPromise: Promise<SealedProductRow[]> | null = null;
 let productsLoadedAt = 0;
+let mappedRows: SealedProductRow[] | null = null;
+let mappedProducts: AmazonProductData[] = [];
+let tokenIndex = new Map<string, Set<number>>();
 
 function parseCsv(text: string): string[][] {
   const rows: string[][] = [];
@@ -73,8 +77,31 @@ async function fetchSealedProducts(): Promise<SealedProductRow[]> {
   return products;
 }
 
-/** MTGJSON's compact sealed-product export is cached by Next for one day. */
-export async function getMtgJsonSealedProducts(): Promise<AmazonProductData[]> {
+function ensureSearchIndex(rows: SealedProductRow[]): AmazonProductData[] {
+  if (mappedRows === rows) return mappedProducts;
+  mappedRows = rows;
+  mappedProducts = rows.map(row => ({
+    asin: null,
+    title: row.name,
+    description: [row.setCode, row.category, row.subtype].filter(Boolean).join(' · '),
+    imageUrls: [],
+    retailPrice: null,
+    catalogSource: 'mtgjson',
+  }));
+  tokenIndex = new Map();
+  mappedProducts.forEach((product, index) => {
+    const tokens = new Set(product.title.toLowerCase().replace(/[^a-z0-9\s]/g, ' ').split(/\s+/).filter(t => t.length >= 3));
+    for (const token of tokens) {
+      const matches = tokenIndex.get(token) ?? new Set<number>();
+      matches.add(index);
+      tokenIndex.set(token, matches);
+    }
+  });
+  return mappedProducts;
+}
+
+/** MTGJSON is fetched daily, normalized once per refresh, then searched through a token index. */
+export async function getMtgJsonSealedProducts(query?: string): Promise<AmazonProductData[]> {
   if (!productsPromise || Date.now() - productsLoadedAt > 86_400_000) {
     productsPromise = fetchSealedProducts()
       .then(rows => {
@@ -87,12 +114,16 @@ export async function getMtgJsonSealedProducts(): Promise<AmazonProductData[]> {
       });
   }
   const rows = await productsPromise;
-  return rows.map(row => ({
-    asin: null,
-    title: row.name,
-    description: [row.setCode, row.category, row.subtype].filter(Boolean).join(' · '),
-    imageUrls: [],
-    retailPrice: null,
-    catalogSource: 'mtgjson',
-  }));
+  const all = ensureSearchIndex(rows);
+  const needle = query?.trim();
+  if (!needle) return all;
+  const tokenMatches = new Set<number>();
+  for (const token of needle.toLowerCase().replace(/[^a-z0-9\s]/g, ' ').split(/\s+/).filter(t => t.length >= 3)) {
+    for (const index of tokenIndex.get(token) ?? []) tokenMatches.add(index);
+  }
+  if (!tokenMatches.size) return [];
+  return rankCandidates([...tokenMatches].map(index => all[index]!), needle, product => product.title)
+    .filter(entry => entry.match.score >= 0.2)
+    .slice(0, 40)
+    .map(entry => entry.candidate);
 }

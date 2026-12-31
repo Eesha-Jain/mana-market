@@ -1,7 +1,7 @@
 'use client';
 
 import { forwardRef, useImperativeHandle, useState, useRef, type ChangeEvent } from 'react';
-import { useInventory } from '@/contexts/InventoryContext';
+import { useInventoryActions } from '@/contexts/InventoryContext';
 import { useToast } from '@/contexts/ToastContext';
 import { useUserSettings } from '@/contexts/UserSettingsContext';
 import { buildPhotoReviewData, lookupProductForReview, resolveConfirmedPricing } from '@/utils/review';
@@ -73,7 +73,7 @@ function originalInputFromScan(data: ProductReviewData | null): string | null {
 }
 
 export const PhotoScanTab = forwardRef<PhotoScanTabHandle>(function PhotoScanTab(_props, ref) {
-  const { addItem } = useInventory();
+  const { addItem } = useInventoryActions();
   const toast = useToast();
   const {
     photoCaptureTarget,

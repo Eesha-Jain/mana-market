@@ -5,6 +5,7 @@ import { InventoryProvider } from '@/contexts/InventoryContext';
 import { TagsProvider } from '@/contexts/TagsContext';
 import { ToastProvider } from '@/contexts/ToastContext';
 import { UserSettingsProvider } from '@/contexts/UserSettingsContext';
+import { SearchProcessor } from '@/components/upload/SearchProcessor';
 import './globals.css';
 
 const cinzel = localFont({
@@ -44,6 +45,7 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
           <AuthProvider>
             <UserSettingsProvider>
               <InventoryProvider>
+                <SearchProcessor />
                 <TagsProvider>{children}</TagsProvider>
               </InventoryProvider>
             </UserSettingsProvider>

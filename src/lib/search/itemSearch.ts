@@ -16,7 +16,7 @@ import { lookupUPC, type UpcData } from '@/lib/search/upcLookup';
 import {
   buildEbaySearchUrl,
   describeEbayComps,
-  fetchEbayComps,
+  searchEbayProductData,
   type EbayComps,
 } from '@/lib/search/ebayComps';
 import {
@@ -49,6 +49,7 @@ function mergeImageUrls(...lists: Array<(string | null | undefined)[] | undefine
 function buildImageCandidates(
   amazonImages: string[],
   upcImages: string[] | undefined,
+  ebayImages: string[] = [],
 ): ImageCandidate[] {
   const candidates: ImageCandidate[] = [];
   const seen = new Set<string>();
@@ -65,7 +66,24 @@ function buildImageCandidates(
     candidates.push({ url, source: 'upc_catalog' satisfies ImageCandidateSource });
   }
 
+  // Marketplace listing photos are useful alternatives for older products,
+  // but stay behind catalog images because listings can show a specific copy.
+  for (const url of ebayImages) {
+    if (!url || seen.has(url)) continue;
+    seen.add(url);
+    candidates.push({ url, source: 'ebay_catalog' satisfies ImageCandidateSource });
+  }
+
   return candidates;
+}
+
+function appendImageCandidates(product: Product, candidates: ImageCandidate[]): void {
+  const seen = new Set((product.imageCandidates ?? []).map(candidate => candidate.url));
+  product.imageCandidates = [...(product.imageCandidates ?? []), ...candidates.filter(candidate => {
+    if (seen.has(candidate.url)) return false;
+    seen.add(candidate.url);
+    return true;
+  })];
 }
 
 interface EbayCompsContext {
@@ -167,12 +185,14 @@ interface BuildProductInput {
   description?: string;
   brand?: string;
   imageUrls?: string[];
+  imageSource?: ImageCandidateSource;
   upc?: string | null;
   asin?: string | null;
   amazonPrice?: number | null;
   amazonUrl?: string | null;
   upcData?: UpcData | null;
   ebay?: EbayCompsContext | null;
+  ebayImageUrls?: string[];
   query: string;
 }
 
@@ -201,7 +221,9 @@ function buildProduct(input: BuildProductInput): Product {
     description: input.description || input.upcData?.description || '',
     brand: input.brand || input.upcData?.brand,
     imageUrls,
-    imageCandidates: buildImageCandidates(input.imageUrls || [], input.upcData?.imageUrls),
+    imageCandidates: input.imageSource === 'ebay_catalog'
+      ? mergeImageUrls(input.imageUrls).map(url => ({ url, source: 'ebay_catalog' }))
+      : buildImageCandidates(input.imageUrls || [], input.upcData?.imageUrls, input.ebayImageUrls),
     upc: input.upc || input.upcData?.upc || undefined,
     asin: input.asin || undefined,
     amazonSearchUrl: resolveAmazonUrl(input.asin, input.amazonUrl, displayTitle),
@@ -251,7 +273,12 @@ function amazonQueryCandidates(opts: {
   upcTitle?: string | null;
   sku?: string;
 }): string[] {
-  return [opts.upc, opts.title, opts.upcTitle ?? undefined, opts.sku]
+  const title = opts.title?.trim();
+  const relaxedTitle = title
+    ?.replace(/\b(?:foil(?:ed)?|promo(?:tional)?)\b/gi, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+  return [opts.upc, title, relaxedTitle, opts.upcTitle ?? undefined, opts.sku]
     .map(v => v?.trim())
     .filter((v): v is string => Boolean(v));
 }
@@ -343,36 +370,44 @@ export interface SearchItemOptions {
  * Comps for the queried product, keyed on what the user asked for rather than on
  * the matched title — otherwise a wrong Amazon match would also pull the wrong comps.
  */
-async function resolveEbayComps(
-  compQuery: string,
-  expectedQuantity: number | null,
-  amazonOptions: AmazonLookupOptions,
-): Promise<EbayCompsContext | null> {
-  const comps = await fetchEbayComps(compQuery, {
-    expectedQuantity,
-    forceRefresh: amazonOptions.forceRefresh,
-  });
-  return comps ? { comps, expectedQuantity } : null;
-}
-
 export async function searchItem(
   query: string,
   upc?: string,
   sku?: string,
   options: SearchItemOptions = {},
 ): Promise<Record<string, unknown>> {
+  const providerTimings: Record<string, number> = {};
+  const timed = async <T>(provider: string, task: () => Promise<T>): Promise<T> => {
+    const started = Date.now();
+    try {
+      return await task();
+    } finally {
+      providerTimings[provider] = (providerTimings[provider] ?? 0) + Date.now() - started;
+    }
+  };
+  const withTimings = (result: Record<string, unknown>) => ({
+    ...result,
+    providerTimings: { ...providerTimings },
+  });
   const title = (query || '').trim();
   const skuTerm = (sku || '').trim();
   const searchLabel = title || skuTerm || upc || '';
   const amazonOptions: AmazonLookupOptions = { forceRefresh: options.forceRefresh };
+  const preliminaryQuery = [title, options.packType].filter(Boolean).join(' ');
 
-  const [upcResult, initialSearch] = await Promise.all([
-    upc ? lookupUPC(upc) : Promise.resolve(null),
-    searchAmazonCandidatesWithQueries(
-      amazonQueryCandidates({ upc, title, sku: skuTerm }),
-      5,
-      amazonOptions,
-    ),
+  const [upcResult, initialSearch, initialEbayData] = await Promise.all([
+    upc
+      ? timed('upc', () => lookupUPC(upc, { forceRefresh: options.forceRefresh }))
+      : Promise.resolve(null),
+    timed('amazonSearch', () => searchAmazonCandidatesWithQueries(
+      amazonQueryCandidates({ upc, title, sku: skuTerm }), 5, amazonOptions,
+    )),
+    title || skuTerm
+      ? timed('ebaySearch', () => searchEbayProductData(title || skuTerm, {
+          expectedQuantity: packQuantityFromTitle(preliminaryQuery),
+          forceRefresh: options.forceRefresh,
+        }))
+      : Promise.resolve({ comps: null, candidates: [] }),
   ]);
   const upcData = upcResult?.type === 'found' ? upcResult.data : null;
 
@@ -380,19 +415,22 @@ export async function searchItem(
   const intentText = [title, options.packType, upcData?.title].filter(Boolean).join(' ');
   const expectedType = options.packType?.trim() || inferProductTypeFromText(intentText);
   const expectedQuantity = packQuantityFromTitle(intentText);
-  const initialEbay = await resolveEbayComps(
-    title || upcData?.title || skuTerm || upc || '',
-    expectedQuantity,
-    amazonOptions,
-  );
+  const upcTitle = upcData?.title ?? null;
+  const ebayData = initialEbayData.comps || initialEbayData.candidates.length
+    ? initialEbayData
+    : upcTitle
+      ? await timed('ebaySearch', () => searchEbayProductData(upcTitle, { expectedQuantity, forceRefresh: options.forceRefresh }))
+      : initialEbayData;
+  const initialEbay = ebayData.comps;
+  const ebayListings = ebayData.candidates;
 
   const mtgJsonQuery = title || upcData?.title || skuTerm;
   const [titleSearch, mtgJsonResult] = await Promise.all([
     upcData?.title && upcData.title.toLowerCase() !== title.toLowerCase()
-      ? searchAmazonCandidatesWithQueries([upcData.title], 5, amazonOptions)
+      ? timed('amazonTitleFallback', () => searchAmazonCandidatesWithQueries([upcData.title], 5, amazonOptions))
       : Promise.resolve(null),
     mtgJsonQuery
-      ? getMtgJsonSealedProducts()
+      ? timed('mtgjson', () => getMtgJsonSealedProducts(mtgJsonQuery))
           .then(products => ({ products, error: null as string | null }))
           .catch(error => ({
             products: [] as AmazonProductData[],
@@ -427,17 +465,33 @@ export async function searchItem(
     .slice(0, 15);
 
   const best = ranked[0];
-  const comps = initialEbay ?? (upcData?.title
-    ? await resolveEbayComps(upcData.title, expectedQuantity, amazonOptions)
-    : null);
+  const rankedEbay = rankCandidates(ebayListings, scoringQuery, candidate => candidate.title, {
+    expectedType,
+  }).find(entry => entry.match.score >= 0.4 && entry.match.typeConflict === 'none' && !entry.match.quantityConflict);
+  const ebayMatch = rankedEbay?.candidate;
+  const ebayImageUrls = rankCandidates(ebayListings, scoringQuery, candidate => candidate.title, {
+    expectedType,
+  })
+    .filter(entry => entry.match.score >= 0.4 && entry.match.typeConflict === 'none' && !entry.match.quantityConflict)
+    .slice(0, 3)
+    .flatMap(entry => entry.candidate.imageUrls);
+  const comps = initialEbay ? { comps: initialEbay, expectedQuantity } : null;
 
   const barcodeConflict = Boolean(
     upc && best?.candidate.upc && canonicalBarcode(best.candidate.upc) !== canonicalBarcode(upc),
   );
   if (best && best.match.score >= AUTO_ACCEPT_SCORE && !barcodeConflict) {
     // Only the accepted candidate pays for a product-page request.
-    const hydrated = await hydrateFromProductPage(best.candidate, amazonOptions);
+    const hydrated = await timed('amazonHydration', () => hydrateFromProductPage(best.candidate, amazonOptions));
     const product = productFromAmazon(hydrated, upc, upcData, searchLabel, comps);
+    product.imageCandidates = buildImageCandidates(
+      hydrated.imageUrls,
+      upcData?.imageUrls,
+      ebayImageUrls,
+    );
+    if (!product.imageUrls.length && ebayMatch?.imageUrls.length) {
+      product.imageUrls = ebayMatch.imageUrls;
+    }
 
     if (upcData?.title && titlesDiverge(product.title, upcData.title)) {
       const upcProduct = buildProduct({
@@ -450,33 +504,39 @@ export async function searchItem(
         amazonUrl: hydrated.searchUrl,
         upcData,
         ebay: comps,
+        ebayImageUrls,
         query: searchLabel,
       });
-      return attachSearchMetadata({
+      return withTimings(attachSearchMetadata({
         type: 'ambiguous',
         source: 'amazon+upc',
         reason: 'The Amazon match and the barcode catalog disagree on the product.',
         results: dedupeProducts([product, upcProduct]),
-      });
+      }));
     }
 
-    return attachSearchMetadata({
+    return withTimings(attachSearchMetadata({
       type: 'found',
       source: best.candidate.catalogSource === 'mtgjson' ? 'mtgjson' : 'amazon',
       product,
-    });
+    }));
   }
 
   // Nothing scored well enough to auto-accept. Offer the plausible candidates so
   // the user picks, rather than silently pricing against the wrong product.
   if (ranked.length) {
-    const shortlist = ranked.slice(0, 5);
-    const hydrated = await Promise.all(
+    const shortlist = ranked.slice(0, 3);
+    const hydrated = await timed('amazonHydration', () => Promise.all(
       shortlist.map(entry => hydrateFromProductPage(entry.candidate, amazonOptions)),
-    );
-    const results = hydrated.map(candidate =>
-      productFromAmazon(candidate, upc, upcData, searchLabel, comps),
-    );
+    ));
+    const results = hydrated.map(candidate => {
+      const product = productFromAmazon(candidate, upc, upcData, searchLabel, comps);
+      appendImageCandidates(
+        product,
+        buildImageCandidates([], undefined, ebayImageUrls),
+      );
+      return product;
+    });
 
     if (upcData?.title) {
       results.push(
@@ -489,6 +549,7 @@ export async function searchItem(
           amazonPrice: null,
           upcData,
           ebay: comps,
+          ebayImageUrls,
           query: searchLabel,
         }),
       );
@@ -498,15 +559,15 @@ export async function searchItem(
     const deduped = dedupeProducts(narrowed);
 
     if (deduped.length === 1) {
-      return attachSearchMetadata({ type: 'found', source: 'amazon', product: deduped[0]! });
+      return withTimings(attachSearchMetadata({ type: 'found', source: 'amazon', product: deduped[0]! }));
     }
 
-    return attachSearchMetadata({
+    return withTimings(attachSearchMetadata({
       type: 'ambiguous',
       source: 'amazon',
       reason: describeMatchDoubt(best?.match),
       results: deduped,
-    });
+    }));
   }
 
   if (upcData?.title) {
@@ -519,9 +580,25 @@ export async function searchItem(
       amazonPrice: null,
       upcData,
       ebay: comps,
+      ebayImageUrls,
       query: searchLabel,
     });
-    return attachSearchMetadata({ type: 'found', source: 'upc', product });
+    return withTimings(attachSearchMetadata({ type: 'found', source: 'upc', product }));
+  }
+
+  // eBay Browse results include listing photos. Use a title-matched listing as
+  // a useful fallback when Amazon and the UPC catalog have no record.
+  if (ebayMatch && searchLabel) {
+    const product = buildProduct({
+      title: ebayMatch.title,
+      imageUrls: ebayMatch.imageUrls,
+      imageSource: 'ebay_catalog',
+      amazonPrice: null,
+      upcData,
+      ebay: comps,
+      query: searchLabel,
+    });
+    return withTimings(attachSearchMetadata({ type: 'found', source: 'ebay', product }));
   }
 
   // No product match, but comps alone are still worth showing.
@@ -533,25 +610,25 @@ export async function searchItem(
       ebay: comps,
       query: searchLabel,
     });
-    return attachSearchMetadata({ type: 'found', source: 'ebay', product });
+    return withTimings(attachSearchMetadata({ type: 'found', source: 'ebay', product }));
   }
 
   if (!searchLabel) {
-    return { type: 'not_found', missingFields: ['title', 'image'] };
+    return withTimings({ type: 'not_found', missingFields: ['title', 'image'] });
   }
 
   if (mtgJsonResult.error && upcResult?.type === 'unavailable') {
-    return {
+    return withTimings({
       type: 'unavailable',
       reason: `UPC catalog unavailable; MTGJSON unavailable: ${mtgJsonResult.error}`,
-    };
+    });
   }
   if (upcResult?.type === 'unavailable') {
-    return { type: 'unavailable', reason: upcResult.reason };
+    return withTimings({ type: 'unavailable', reason: upcResult.reason });
   }
 
   const missingFields = ['image', 'market_price'];
-  return { type: 'not_found', query: searchLabel, missingFields };
+  return withTimings({ type: 'not_found', query: searchLabel, missingFields });
 }
 
 function describeMatchDoubt(match: MatchScore | undefined): string {

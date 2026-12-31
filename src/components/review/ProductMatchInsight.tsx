@@ -1,5 +1,6 @@
 'use client';
 
+import type { ReactNode } from 'react';
 import type { Product } from '@/types';
 import {
   formatPrice,
@@ -32,6 +33,15 @@ interface ProductMatchInsightProps {
   refreshing?: boolean;
   /** Hide the search field (e.g. read-only modal). */
   searchReadOnly?: boolean;
+  compact?: boolean;
+}
+
+function MatchDisclosure({ compact, expanded, label, children }: {
+  compact: boolean; expanded: boolean; label: string; children: ReactNode;
+}) {
+  return compact ? <details className="editor-section" open={expanded || undefined}>
+    <summary>{label}</summary>{children}
+  </details> : <>{children}</>;
 }
 
 export function ProductMatchInsight({
@@ -48,6 +58,7 @@ export function ProductMatchInsight({
   onRefresh,
   refreshing = false,
   searchReadOnly = false,
+  compact = false,
 }: ProductMatchInsightProps) {
   const market = product
     ? marketPrice !== undefined
@@ -77,13 +88,14 @@ export function ProductMatchInsight({
               className="btn-link btn-sm product-match-panel-change"
               onClick={onPickDifferent}
             >
-              Change
+              Change match
             </button>
           )}
         </div>
       </div>
 
       {showSearch && (
+        <MatchDisclosure compact={compact} expanded={!product || !!staleWarning || !!pendingMessage} label="Search for a different match">
         <div className="product-match-search">
           <label className="product-match-search-label" htmlFor="product-match-search-input">
             Search for
@@ -120,6 +132,7 @@ export function ProductMatchInsight({
             </p>
           )}
         </div>
+        </MatchDisclosure>
       )}
 
       {!showSearch && onRefresh && (
@@ -213,12 +226,14 @@ export function ProductMatchInsight({
             )}
           </div>
 
+          <MatchDisclosure compact={compact} expanded={false} label="Product source links">
           <ProductExternalLinks
             amazonUrl={getAmazonProductUrl(product)}
             upcUrl={getUpcCatalogUrl(product)}
             ebaySearchUrl={product.ebaySearchUrl}
             tcgplayerUrl={product.tcgplayerUrl}
           />
+          </MatchDisclosure>
         </>
       )}
     </div>

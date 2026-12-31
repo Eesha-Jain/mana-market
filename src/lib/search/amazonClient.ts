@@ -51,6 +51,7 @@ export interface AmazonLookupOptions {
 }
 
 const RAINFOREST_CACHE_SECONDS = 3600;
+const RAINFOREST_TIMEOUT_MS = 9_000;
 
 async function fetchRainforest(
   query: string,
@@ -76,8 +77,8 @@ async function fetchRainforest(
     const res = await fetch(
       `https://api.rainforestapi.com/request?${params}`,
       options.forceRefresh
-        ? { cache: 'no-store' }
-        : { next: { revalidate: RAINFOREST_CACHE_SECONDS } },
+        ? { cache: 'no-store', signal: AbortSignal.timeout(RAINFOREST_TIMEOUT_MS) }
+        : { next: { revalidate: RAINFOREST_CACHE_SECONDS }, signal: AbortSignal.timeout(RAINFOREST_TIMEOUT_MS) },
     );
     if (!res.ok) return null;
     return (await res.json()) as RainforestResponse;
@@ -281,27 +282,30 @@ export async function searchAmazonCandidates(
     });
 }
 
-/** Try each query in order and return the first one that yields candidates. */
+/** Run a small bounded query set concurrently, then deduplicate provider results. */
 export async function searchAmazonCandidatesWithQueries(
   queries: Array<string | null | undefined>,
   limit = 5,
   options: AmazonLookupOptions = {},
 ): Promise<{ query: string; candidates: AmazonProductData[] } | null> {
   const seen = new Set<string>();
-  const candidates: AmazonProductData[] = [];
-  const queryLabels: string[] = [];
+  const normalizedQueries: string[] = [];
   for (const raw of queries) {
     const query = raw?.trim();
     if (!query) continue;
     const key = query.toLowerCase();
     if (seen.has(key)) continue;
     seen.add(key);
-
-    const found = await searchAmazonCandidates(query, limit, options);
-    if (!found.length) continue;
-    queryLabels.push(query);
-    candidates.push(...found);
+    normalizedQueries.push(query);
+    if (normalizedQueries.length >= 4) break;
   }
+  const queryResults = await Promise.all(
+    normalizedQueries.map(async query => ({
+      query,
+      candidates: await searchAmazonCandidates(query, limit, options),
+    })),
+  );
+  const candidates = queryResults.flatMap(result => result.candidates);
   if (!candidates.length) return null;
 
   const byIdentity = new Map<string, AmazonProductData>();
@@ -309,7 +313,7 @@ export async function searchAmazonCandidatesWithQueries(
     const key = candidate.asin?.toLowerCase() || candidate.title.toLowerCase().trim();
     if (!byIdentity.has(key)) byIdentity.set(key, candidate);
   }
-  return { query: queryLabels.join(' '), candidates: [...byIdentity.values()] };
+  return { query: normalizedQueries.join(' '), candidates: [...byIdentity.values()] };
 }
 
 /** Search Amazon and return multiple candidates for ambiguous UPC/name matches. */

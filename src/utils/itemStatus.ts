@@ -14,7 +14,6 @@ export {
   isItemNeedsAction,
   isItemUnresolvedNotFound,
   isItemUnresolvedAmbiguous,
-  findNextIdleItem,
   countLookupStatuses as countItemStatuses,
   getLookupStatusLabel,
   getItemStatusLabel,

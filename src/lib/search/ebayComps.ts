@@ -34,6 +34,8 @@ interface BrowseItemSummary {
   price?: { value?: string; currency?: string };
   condition?: string;
   itemWebUrl?: string;
+  image?: { imageUrl?: string };
+  thumbnailImages?: Array<{ imageUrl?: string }>;
 }
 
 interface BrowseSearchResponse {
@@ -76,6 +78,92 @@ export interface EbayCompsOptions {
   limit?: number;
 }
 
+export interface EbayProductCandidate {
+  title: string;
+  imageUrls: string[];
+  url?: string;
+  price: number | null;
+}
+
+async function searchEbayListings(query: string, limit: number, forceRefresh?: boolean): Promise<BrowseItemSummary[]> {
+  const token = await getEbayApplicationToken();
+  if (!token) return [];
+  const params = new URLSearchParams({
+    q: query,
+    category_ids: EBAY_MTG_CATEGORY_ID,
+    filter: 'conditions:{NEW},buyingOptions:{FIXED_PRICE}',
+    limit: String(limit),
+  });
+  try {
+    const response = await fetch(
+      `${getEbayApiBaseUrl()}/buy/browse/v1/item_summary/search?${params}`,
+      {
+        headers: {
+          Authorization: `Bearer ${token}`,
+          'X-EBAY-C-MARKETPLACE-ID': 'EBAY_US',
+        },
+        ...(forceRefresh ? { cache: 'no-store' as RequestCache } : { next: { revalidate: 3600 } }),
+        signal: AbortSignal.timeout(8_000),
+      },
+    );
+    if (!response.ok) return [];
+    const body = (await response.json()) as BrowseSearchResponse;
+    return body.itemSummaries ?? [];
+  } catch {
+    return [];
+  }
+}
+
+export interface EbaySearchData {
+  comps: EbayComps | null;
+  candidates: EbayProductCandidate[];
+}
+
+/** Fetch eBay once, then derive both listing candidates and price comps. */
+export async function searchEbayProductData(
+  query: string,
+  options: EbayCompsOptions = {},
+): Promise<EbaySearchData> {
+  const trimmed = query.trim();
+  if (!trimmed) return { comps: null, candidates: [] };
+  const summaries = await searchEbayListings(trimmed, options.limit ?? 50, options.forceRefresh);
+  const expectedQuantity = options.expectedQuantity ?? null;
+  const comparable = summaries.filter(item => item.title && matchesQuantity(item.title, expectedQuantity));
+  const candidates = comparable
+    .filter(item => item.title && matchesQuantity(item.title, expectedQuantity))
+    .slice(0, 10)
+    .map(item => ({
+      title: item.title!.trim(),
+      imageUrls: [item.image?.imageUrl, ...(item.thumbnailImages ?? []).map(image => image.imageUrl)]
+        .filter((url): url is string => Boolean(url)),
+      url: item.itemWebUrl,
+      price: parsePrice(item.price?.value),
+    }));
+  const priceSummary = summarizePrices(
+    comparable.map(item => parsePrice(item.price?.value)).filter((value): value is number => value != null),
+  );
+  return {
+    candidates,
+    comps: priceSummary
+      ? {
+          price: priceSummary.price,
+          low: priceSummary.low,
+          high: priceSummary.high,
+          count: priceSummary.count,
+          searchUrl: buildEbaySearchUrl(trimmed),
+        }
+      : null,
+  };
+}
+
+/** Listing thumbnails can supply useful product photos when a title has no UPC. */
+export async function fetchEbayProductCandidates(
+  query: string,
+  options: EbayCompsOptions = {},
+): Promise<EbayProductCandidate[]> {
+  return (await searchEbayProductData(query, options)).candidates;
+}
+
 /**
  * Median asking price of comparable new, fixed-price eBay listings.
  * Returns null when eBay is not configured or nothing comparable is listed.
@@ -87,54 +175,7 @@ export async function fetchEbayComps(
   const trimmed = query.trim();
   if (!trimmed) return null;
 
-  const token = await getEbayApplicationToken();
-  if (!token) return null;
-
-  const params = new URLSearchParams({
-    q: trimmed,
-    category_ids: EBAY_MTG_CATEGORY_ID,
-    filter: 'conditions:{NEW},buyingOptions:{FIXED_PRICE}',
-    limit: String(options.limit ?? 50),
-  });
-
-  try {
-    const response = await fetch(
-      `${getEbayApiBaseUrl()}/buy/browse/v1/item_summary/search?${params}`,
-      {
-        headers: {
-          Authorization: `Bearer ${token}`,
-          'X-EBAY-C-MARKETPLACE-ID': 'EBAY_US',
-        },
-        ...(options.forceRefresh
-          ? { cache: 'no-store' as RequestCache }
-          : { next: { revalidate: 3600 } }),
-      },
-    );
-    if (!response.ok) return null;
-
-    const body = (await response.json()) as BrowseSearchResponse;
-    const summaries = body.itemSummaries ?? [];
-    if (!summaries.length) return null;
-
-    const expectedQuantity = options.expectedQuantity ?? null;
-    const prices = summaries
-      .filter(item => matchesQuantity(item.title ?? '', expectedQuantity))
-      .map(item => parsePrice(item.price?.value))
-      .filter((v): v is number => v != null);
-
-    const summary = summarizePrices(prices);
-    if (!summary) return null;
-
-    return {
-      price: summary.price,
-      low: summary.low,
-      high: summary.high,
-      count: summary.count,
-      searchUrl: buildEbaySearchUrl(trimmed),
-    };
-  } catch {
-    return null;
-  }
+  return (await searchEbayProductData(trimmed, options)).comps;
 }
 
 /** Human-readable note for the comps label, e.g. "12 listings · single pack". */

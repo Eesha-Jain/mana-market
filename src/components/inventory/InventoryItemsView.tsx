@@ -8,12 +8,14 @@ import {
   type InventorySortField,
 } from './InventoryTable';
 import type { InventoryViewMode } from './InventoryViewToggle';
+import type { QuickItemUpdates } from './inventoryPresentation';
 
 interface InventoryItemsViewProps {
   items: UserItemWithCatalog[];
   viewMode: InventoryViewMode;
   onSelect: (item: UserItemWithCatalog) => void;
   onRemove: (id: string) => void;
+  onUpdate?: (item: UserItemWithCatalog, updates: QuickItemUpdates) => Promise<void>;
   selectedIds?: Set<string>;
   onToggleSelect?: (id: string) => void;
   onToggleSelectAll?: () => void;
@@ -29,6 +31,7 @@ export function InventoryItemsView({
   viewMode,
   onSelect,
   onRemove,
+  onUpdate,
   selectedIds,
   onToggleSelect,
   onToggleSelectAll,
@@ -57,12 +60,11 @@ export function InventoryItemsView({
     <InventoryTable
       items={items}
       onSelect={onSelect}
-      onRemove={onRemove}
+      onUpdate={onUpdate}
       selectedIds={selectedIds}
       onToggleSelect={onToggleSelect}
       onToggleSelectAll={onToggleSelectAll}
       selectable={selectable}
-      allowRemove={allowRemove}
       sortField={sortField}
       sortDir={sortDir}
       onSortChange={onSortChange}

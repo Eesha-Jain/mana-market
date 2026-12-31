@@ -2,6 +2,7 @@
 
 import type { ItemSource, UserItemWithCatalog } from '@/types';
 import { getDetectedTitle } from '@/utils/items';
+import { FileSpreadsheet, FileText, ScanText } from 'lucide-react';
 
 const SOURCE_LABELS: Record<ItemSource, string> = {
   manual: 'Typed in',
@@ -32,6 +33,7 @@ interface OriginalInputDetailsProps {
   defaultOpen?: boolean;
   /** Shown at the top when the match needs a closer look. */
   warning?: string;
+  compactTrigger?: boolean;
 }
 
 function OriginalInputDetails({
@@ -45,6 +47,7 @@ function OriginalInputDetails({
   detectedTitle,
   defaultOpen = false,
   warning,
+  compactTrigger = false,
 }: OriginalInputDetailsProps) {
   const trimmedRaw = rawText?.trim();
   const trimmedNotes = notes?.trim();
@@ -52,9 +55,22 @@ function OriginalInputDetails({
 
   return (
     <details className="original-input-panel" open={defaultOpen}>
-      <summary className="original-input-summary">
-        <span className="item-detail-section-title">Original input</span>
-        <span className="badge badge--gray">{SOURCE_LABELS[source]}</span>
+      <summary
+        className={`original-input-summary${compactTrigger ? ' original-input-summary--icon' : ''}`}
+        aria-label={compactTrigger ? `View ${source === 'csv' ? 'original spreadsheet row' : source === 'photo' ? 'original scanned text' : 'original entry'}` : undefined}
+        title={compactTrigger ? `View ${source === 'csv' ? 'original spreadsheet row' : source === 'photo' ? 'original scanned text' : 'original entry'}` : undefined}
+      >
+        {compactTrigger ? (
+          <>
+            {source === 'csv' ? <FileSpreadsheet size={18} aria-hidden="true" /> : source === 'photo' ? <ScanText size={18} aria-hidden="true" /> : <FileText size={18} aria-hidden="true" />}
+            <span className="sr-only">View {source === 'csv' ? 'original spreadsheet row' : source === 'photo' ? 'original scanned text' : 'original entry'}</span>
+          </>
+        ) : (
+          <>
+            <span className="item-detail-section-title">Original input</span>
+            <span className="badge badge--gray">{SOURCE_LABELS[source]}</span>
+          </>
+        )}
       </summary>
 
       <div className="original-input-body">
@@ -119,10 +135,12 @@ export function OriginalInputPanel({
   item,
   defaultOpen = false,
   warning,
+  compactTrigger,
 }: {
   item: UserItemWithCatalog;
   defaultOpen?: boolean;
   warning?: string;
+  compactTrigger?: boolean;
 }) {
   return (
     <OriginalInputDetails
@@ -136,6 +154,7 @@ export function OriginalInputPanel({
       detectedTitle={getDetectedTitle(item)}
       defaultOpen={defaultOpen}
       warning={warning}
+      compactTrigger={compactTrigger}
     />
   );
 }

@@ -34,7 +34,9 @@ export function TagFilter({
   const { tags, createTag, addTagToSelected, isLoading } = useTags();
   const [creating, setCreating] = useState(false);
   const [newName, setNewName] = useState('');
+  const [tagSearch, setTagSearch] = useState('');
   const [busy, setBusy] = useState(false);
+  const visibleTags = tags.filter(tag => tag.name.toLowerCase().includes(tagSearch.trim().toLowerCase()));
 
   const handleBulkAdd = async (tagId: string) => {
     if (!selectedItemIds.length || busy) return;
@@ -72,6 +74,10 @@ export function TagFilter({
 
   return (
     <div className="tag-filter" role="group" aria-label="Filter by tag">
+      {tags.length > 8 && (
+        <input type="search" className="tag-filter-search" placeholder="Find a tag…" value={tagSearch}
+          onChange={event => setTagSearch(event.target.value)} aria-label="Find a tag to filter by" />
+      )}
       <div className="tag-filter-chips">
         <button
           type="button"
@@ -87,7 +93,7 @@ export function TagFilter({
         >
           Untagged
         </button>
-        {tags.map(tag => (
+        {visibleTags.map(tag => (
           <button
             key={tag.id}
             type="button"
@@ -104,6 +110,7 @@ export function TagFilter({
             {tag.name}
           </button>
         ))}
+        {tagSearch && visibleTags.length === 0 && <span className="text-muted-sm">No matching tags</span>}
         {!creating ? (
           <button
             type="button"

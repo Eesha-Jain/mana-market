@@ -16,6 +16,7 @@ import {
 } from '@/components/review/ProductImagePicker';
 import type { TextCaseFormat } from '@/utils/textCase';
 import { formatPrice } from '@/utils/productApi';
+import { Trash2 } from 'lucide-react';
 import { ConditionQuantityFields } from './ConditionQuantityFields';
 import { ListingPricingFields } from './ListingPricingFields';
 import { MarketPriceSourceFields } from './MarketPriceSourceFields';
@@ -30,6 +31,7 @@ export interface ItemModalShellProps {
   overlayClassName?: string;
   modalClassName?: string;
   layout?: 'stacked' | 'split';
+  compactEditor?: boolean;
 
   title: ReactNode;
   subtitle?: ReactNode;
@@ -42,6 +44,9 @@ export interface ItemModalShellProps {
   dangerous?: boolean;
 
   imageMissingBanner?: ReactNode;
+  imageActions?: ReactNode;
+  titleActions?: ReactNode;
+  descriptionActions?: ReactNode;
   imageCandidates: ImageCandidate[];
   imageSelection: ProductImageSelection;
   onImageChange: (selection: ProductImageSelection) => void;
@@ -123,6 +128,7 @@ export function ItemModalShell({
   overlayClassName = '',
   modalClassName = '',
   layout = 'split',
+  compactEditor = false,
   title,
   subtitle,
   headerExtra,
@@ -131,6 +137,9 @@ export function ItemModalShell({
   onClose,
   dangerous = false,
   imageMissingBanner,
+  imageActions,
+  titleActions,
+  descriptionActions,
   imageCandidates,
   imageSelection,
   onImageChange,
@@ -256,8 +265,10 @@ export function ItemModalShell({
           onFormatted={onTitleFormatted}
           onFormatSelect={onTitleFormatSelect}
           hint={titleHint}
+          headerActions={compactEditor ? titleActions : undefined}
           readOnly={readOnly}
         />
+        {!compactEditor && titleActions}
 
         <LabeledFieldWithCase
           label="Description"
@@ -271,6 +282,7 @@ export function ItemModalShell({
           hint={descriptionHint}
           readOnly={readOnly}
         />
+        {descriptionActions}
 
         {conditionQuantitySection ?? (
           onConditionChange &&
@@ -306,14 +318,14 @@ export function ItemModalShell({
           Match &amp; price
         </h3>
         {matchInsight}
-        <MarketPriceSourceFields
+        {!compactEditor && <MarketPriceSourceFields
           product={product}
           preference={marketPricePreference}
           selectedSource={selectedMarketPriceSource}
           onPreferenceChange={onMarketPricePreferenceChange}
           onSelectedSourceChange={onSelectedMarketPriceSourceChange}
           readOnly={readOnly}
-        />
+        />}
         <ListingPricingFields
           marketPrice={marketPrice}
           pricingMode={pricingMode}
@@ -327,7 +339,7 @@ export function ItemModalShell({
         />
       </section>
 
-      {afterForm ? (
+      {afterForm && compactEditor ? <section className="compact-editor-tags" aria-label="Tags">{afterForm}</section> : afterForm ? (
         <section className="item-detail-section" aria-labelledby="item-section-tags">
           <h3 id="item-section-tags" className="item-detail-section-title">
             Tags
@@ -341,6 +353,7 @@ export function ItemModalShell({
   const imageBlock = (
     <>
       {imageMissingBanner}
+      {imageActions}
       <ProductImagePicker
         candidates={imageCandidates}
         selection={imageSelection}
@@ -363,7 +376,17 @@ export function ItemModalShell({
     <>
       {beforeBody}
 
-      {layout === 'split' ? (
+      {compactEditor ? (
+        <div className="compact-item-editor">
+          <aside className="compact-editor-context">
+            <section className="compact-editor-image-section" aria-label="Item photos">
+              <div className="compact-editor-images">{imageBlock}</div>
+            </section>
+            {beforeForm}
+          </aside>
+          <div className="compact-editor-form">{formFields}</div>
+        </div>
+      ) : layout === 'split' ? (
         <div className="item-detail-layout">
           <div className="item-detail-media">{imageBlock}</div>
           {formColumn}
@@ -387,10 +410,13 @@ export function ItemModalShell({
             <button
               type="button"
               className="btn-danger-ghost"
+              aria-label="Remove item"
+              title="Remove item"
               onClick={onDelete}
               disabled={primaryBusy}
             >
-              Delete
+              <Trash2 size={16} aria-hidden="true" />
+              <span>Remove</span>
             </button>
           )}
         </div>

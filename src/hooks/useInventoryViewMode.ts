@@ -13,11 +13,11 @@ function readStoredMode(): InventoryViewMode {
   } catch {
     /* ignore */
   }
-  return 'cards';
+  return 'table';
 }
 
 export function useInventoryViewMode() {
-  const [viewMode, setViewModeState] = useState<InventoryViewMode>('cards');
+  const [viewMode, setViewModeState] = useState<InventoryViewMode>('table');
   const [hydrated, setHydrated] = useState(false);
 
   useEffect(() => {

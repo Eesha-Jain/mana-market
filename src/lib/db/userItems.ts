@@ -9,6 +9,7 @@ import type {
   MarketplaceListings,
   MarketplacePlatform,
   PreferredImageSource,
+  Product,
   PricingMode,
   PricingSource,
   UserItem,
@@ -34,6 +35,7 @@ export interface UserItemRow {
   category: string | null;
   workflow_status: WorkflowStatus;
   lookup_status: LookupStatus;
+  lookup_candidates?: Product[] | null;
   pricing_mode: PricingMode;
   percent_below: number;
   pricing_source: PricingSource;
@@ -89,6 +91,7 @@ export function rowToUserItem(row: UserItemRow): UserItem {
     category: row.category,
     workflowStatus: row.workflow_status,
     lookupStatus: row.lookup_status,
+    lookupCandidates: row.lookup_candidates ?? [],
     pricingMode: row.pricing_mode,
     percentBelow: row.percent_below,
     pricingSource: row.pricing_source,
@@ -150,6 +153,7 @@ function userItemToInsertRow(item: UserItem, userId: string): Omit<UserItemRow, 
     category: item.category,
     workflow_status: item.workflowStatus,
     lookup_status: item.lookupStatus,
+    lookup_candidates: item.lookupCandidates ?? [],
     pricing_mode: item.pricingMode,
     percent_below: item.percentBelow,
     pricing_source: item.pricingSource,
@@ -190,6 +194,7 @@ function userItemToUpdatePayload(item: UserItem) {
     category: item.category,
     workflow_status: item.workflowStatus,
     lookup_status: item.lookupStatus,
+    lookup_candidates: item.lookupCandidates ?? [],
     pricing_mode: item.pricingMode,
     percent_below: item.percentBelow,
     pricing_source: item.pricingSource,

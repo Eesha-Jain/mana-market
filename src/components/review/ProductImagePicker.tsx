@@ -8,6 +8,7 @@ import { uploadProductImage } from '@/utils/imageUpload';
 const SOURCE_LABELS: Record<ImageCandidateSource, string> = {
   amazon_catalog: 'Amazon catalog',
   upc_catalog: 'UPC catalog',
+  ebay_catalog: 'eBay listing',
   user_upload: 'Your upload',
   user_photo: 'Your photo',
 };

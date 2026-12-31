@@ -151,6 +151,7 @@ function dedupeExactOffers(offers: UpcStoreOffer[]): UpcStoreOffer[] {
 
 async function fetchUpcLookup(
   upc: string,
+  forceRefresh = false,
 ): Promise<{ type: 'response'; data: { items?: UpcItem[] } } | { type: 'unavailable'; reason: string }> {
   const apiKey = serverEnv('UPCITEMDB_API_KEY');
   // Paid plans use /prod/v1 with user_key; free trial returns a subset of shopping-info rows.
@@ -165,7 +166,11 @@ async function fetchUpcLookup(
   }
 
   try {
-    const res = await fetch(url, { headers, signal: AbortSignal.timeout(8_000) });
+    const res = await fetch(url, {
+      headers,
+      signal: AbortSignal.timeout(8_000),
+      ...(forceRefresh ? { cache: 'no-store' as RequestCache } : { next: { revalidate: 21_600 } }),
+    });
     if (!res.ok) {
       return { type: 'unavailable', reason: `UPC catalog returned HTTP ${res.status}` };
     }
@@ -176,9 +181,9 @@ async function fetchUpcLookup(
   }
 }
 
-export async function lookupUPC(upc: string): Promise<UpcLookupResult> {
+async function lookupUPCUncached(upc: string, forceRefresh: boolean): Promise<UpcLookupResult> {
   if (!upc || !/^\d{8,14}$/.test(upc)) return { type: 'not_found' };
-  const response = await fetchUpcLookup(upc);
+  const response = await fetchUpcLookup(upc, forceRefresh);
   if (response.type === 'unavailable') return response;
   const data = response.data;
   if (!data.items?.length) return { type: 'not_found' };
@@ -215,4 +220,44 @@ export async function lookupUPC(upc: string): Promise<UpcLookupResult> {
       storeOffers,
     },
   };
+}
+
+const UPC_CACHE_TTL_MS = 6 * 60 * 60 * 1000;
+const UPC_UNAVAILABLE_TTL_MS = 30 * 1000;
+const UPC_CACHE_LIMIT = 5_000;
+const upcLookupCache = new Map<string, { expiresAt: number; value: Promise<UpcLookupResult> }>();
+
+/** Cache normalized barcode lookups and coalesce concurrent requests. */
+export async function lookupUPC(
+  upc: string,
+  options: { forceRefresh?: boolean } = {},
+): Promise<UpcLookupResult> {
+  const normalized = upc.replace(/\D/g, '');
+  if (options.forceRefresh) {
+    const result = await lookupUPCUncached(normalized, true);
+    upcLookupCache.set(normalized, {
+      expiresAt: Date.now() + (result.type === 'unavailable' ? UPC_UNAVAILABLE_TTL_MS : UPC_CACHE_TTL_MS),
+      value: Promise.resolve(result),
+    });
+    return result;
+  }
+
+  const now = Date.now();
+  const cached = upcLookupCache.get(normalized);
+  if (cached && cached.expiresAt > now) return cached.value;
+  if (cached) upcLookupCache.delete(normalized);
+
+  const value = lookupUPCUncached(normalized, false);
+  const entry = { expiresAt: now + UPC_CACHE_TTL_MS, value };
+  upcLookupCache.set(normalized, entry);
+  if (upcLookupCache.size > UPC_CACHE_LIMIT) {
+    const oldest = upcLookupCache.keys().next().value;
+    if (oldest) upcLookupCache.delete(oldest);
+  }
+
+  const result = await value;
+  if (result.type === 'unavailable') {
+    entry.expiresAt = Date.now() + UPC_UNAVAILABLE_TTL_MS;
+  }
+  return result;
 }

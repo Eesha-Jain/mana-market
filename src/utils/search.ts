@@ -187,11 +187,11 @@ export function resolveSearchParams(
 // --- product API ---
 
 export type BackendSearchResult =
-  | { type: 'found';     source: string; product: Product; missingFields?: string[]; imageCandidates?: ImageCandidate[] }
+  | { type: 'found';     source: string; product: Product; missingFields?: string[]; imageCandidates?: ImageCandidate[]; providerTimings?: Record<string, number>; providerCooldownMs?: number }
   /** `reason` explains why no candidate was confident enough to auto-accept. */
-  | { type: 'ambiguous'; source: string; results: Product[]; reason?: string; missingFields?: string[]; imageCandidates?: ImageCandidate[] }
-  | { type: 'not_found'; query?: string; missingFields?: string[] }
-  | { type: 'unavailable'; reason: string };
+  | { type: 'ambiguous'; source: string; results: Product[]; reason?: string; missingFields?: string[]; imageCandidates?: ImageCandidate[]; providerTimings?: Record<string, number>; providerCooldownMs?: number }
+  | { type: 'not_found'; query?: string; missingFields?: string[]; providerTimings?: Record<string, number>; providerCooldownMs?: number }
+  | { type: 'unavailable'; reason: string; providerTimings?: Record<string, number>; providerCooldownMs?: number };
 
 export interface SearchProductOptions {
   /** Bypass the server-side Amazon cache so a manual refresh returns new data. */
@@ -206,21 +206,25 @@ export async function searchProduct(
   sku?: string,
   options: SearchProductOptions = {},
 ): Promise<BackendSearchResult> {
-  const params = new URLSearchParams();
-  if (query) params.set('q', query);
-  if (upc)   params.set('upc', upc);
-  if (sku)   params.set('sku', sku);
-  if (options.forceRefresh) params.set('refresh', '1');
-  if (options.packType) params.set('packType', options.packType);
-
   try {
     const token = await getAccessToken();
     const headers: Record<string, string> = {};
     if (token) headers.Authorization = `Bearer ${token}`;
+    headers['Content-Type'] = 'application/json';
 
-    const res = await fetchWithTimeout(`/api/search?${params}`, {
-      timeoutMs: 15_000,
+    const res = await fetchWithTimeout('/api/search', {
+      method: 'POST',
+      // Several bounded providers may run in sequential stages; allow the
+      // server to return a partial result before declaring the job unavailable.
+      timeoutMs: 45_000,
       headers,
+      body: JSON.stringify({
+        q: query,
+        upc,
+        sku,
+        refresh: options.forceRefresh ?? false,
+        packType: options.packType,
+      }),
       ...(options.forceRefresh ? { cache: 'no-store' as RequestCache } : {}),
     });
 

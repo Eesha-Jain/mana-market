@@ -1,5 +1,7 @@
 'use client';
 
+import { LayoutGrid, List } from 'lucide-react';
+
 export type InventoryViewMode = 'table' | 'cards';
 
 interface InventoryViewToggleProps {
@@ -12,17 +14,19 @@ export function InventoryViewToggle({ value, onChange }: InventoryViewToggleProp
     <div className="view-toggle" role="group" aria-label="View mode">
       <button
         type="button"
-        className={`view-toggle-btn${value === 'cards' ? ' active' : ''}`}
-        onClick={() => onChange('cards')}
+        className={`view-toggle-btn${value === 'table' ? ' active' : ''}`}
+        aria-pressed={value === 'table'}
+        onClick={() => onChange('table')}
       >
-        Cards
+        <List size={15} aria-hidden="true" /> List
       </button>
       <button
         type="button"
-        className={`view-toggle-btn${value === 'table' ? ' active' : ''}`}
-        onClick={() => onChange('table')}
+        className={`view-toggle-btn${value === 'cards' ? ' active' : ''}`}
+        aria-pressed={value === 'cards'}
+        onClick={() => onChange('cards')}
       >
-        Table
+        <LayoutGrid size={15} aria-hidden="true" /> Cards
       </button>
     </div>
   );

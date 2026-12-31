@@ -5,7 +5,7 @@ import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { ArrowDownUp, ArrowRight, Check, ChevronDown, CircleHelp, Heart, Search, ShieldAlert, SlidersHorizontal, Sparkles, X } from 'lucide-react';
 import { useAuth } from '@/contexts/AuthContext';
-import { useInventory } from '@/contexts/InventoryContext';
+import { useInventoryActions } from '@/contexts/InventoryContext';
 import { useToast } from '@/contexts/ToastContext';
 import { getAccessToken, getSupabase } from '@/lib/supabase/client';
 import { markManaMarketListingSoldAction } from '@/lib/marketplaces/actions';
@@ -31,7 +31,7 @@ const money = (n: number) => `$${n.toFixed(2)}`;
 
 export default function BrowsePage() {
   const { user } = useAuth();
-  const { updateItem } = useInventory();
+  const { updateItem } = useInventoryActions();
   const toast = useToast();
   const router = useRouter();
   const [listings, setListings] = useState<PublicListing[]>([]);

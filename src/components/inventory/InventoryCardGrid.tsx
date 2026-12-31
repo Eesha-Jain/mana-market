@@ -1,10 +1,11 @@
 'use client';
 
 import type { UserItemWithCatalog } from '@/types';
+import { MoreHorizontal } from 'lucide-react';
 import { getItemImageUrl, getItemTitle } from '@/utils/items';
-import { getLookupStatusLabel } from '@/utils/items';
-import { MARKETPLACE_LABELS } from '@/types';
+import { resolveItemMarketPrice } from '@/utils/marketPrice';
 import { ItemTagBadges } from './ItemTagBadges';
+import { getAttentionLabel, getAttentionTone } from './inventoryPresentation';
 
 interface InventoryCardGridProps {
   items: UserItemWithCatalog[];
@@ -18,108 +19,49 @@ interface InventoryCardGridProps {
 }
 
 export function InventoryCardGrid({
-  items,
-  onSelect,
-  onRemove,
-  selectedIds,
-  onToggleSelect,
-  onToggleSelectAll,
-  selectable = false,
-  allowRemove = true,
+  items, onSelect, onRemove, selectedIds, onToggleSelect, onToggleSelectAll,
+  selectable = false, allowRemove = true,
 }: InventoryCardGridProps) {
   const allSelected = selectable && items.length > 0 && items.every(i => selectedIds?.has(i.id));
-  const someSelected =
-    selectable && items.length > 0 && !allSelected && items.some(i => selectedIds?.has(i.id));
-
+  const someSelected = selectable && !allSelected && items.some(i => selectedIds?.has(i.id));
   return (
     <div className="inventory-grid-wrap">
-      {selectable && (
-        <div className="inventory-grid-select-all">
-          <label className="inventory-grid-select-all-label">
-            <input
-              type="checkbox"
-              checked={allSelected}
-              ref={el => {
-                if (el) el.indeterminate = someSelected;
-              }}
-              onChange={() => onToggleSelectAll?.()}
-              aria-label="Select all on this page"
-            />
-            {allSelected ? 'Clear this page' : 'Select this page'}
-          </label>
-        </div>
-      )}
-      <div className="inventory-grid">
+      {selectable && <div className="inventory-grid-select-all">
+        <label className="inventory-grid-select-all-label">
+          <input type="checkbox" checked={allSelected} ref={el => { if (el) el.indeterminate = someSelected; }}
+            onChange={() => onToggleSelectAll?.()} />
+          Select this page
+        </label>
+      </div>}
+      <div className="inventory-grid manage-card-grid">
         {items.map(item => {
-          const imageUrl = getItemImageUrl(item);
-          const platforms = Object.keys(item.marketplaceListings);
+          const image = getItemImageUrl(item);
+          const attention = getAttentionLabel(item);
+          const attentionTone = getAttentionTone(item);
+          const market = resolveItemMarketPrice(item);
           const checked = selectedIds?.has(item.id) ?? false;
-
-          return (
-            <article
-              key={item.id}
-              className={`inventory-card${checked ? ' inventory-card--selected' : ''}`}
-              onClick={() => onSelect(item)}
-              onKeyDown={e => {
-                if (e.key === 'Enter' || e.key === ' ') {
-                  e.preventDefault();
-                  onSelect(item);
-                }
-              }}
-              role="button"
-              tabIndex={0}
-            >
-              {selectable && (
-                <label
-                  className="inventory-card-check"
-                  onClick={e => e.stopPropagation()}
-                >
-                  <input
-                    type="checkbox"
-                    checked={checked}
-                    onChange={() => onToggleSelect?.(item.id)}
-                    aria-label={`Select ${getItemTitle(item)}`}
-                  />
-                </label>
-              )}
-              <div className="inventory-card-image">
-                {imageUrl ? (
-                  <img src={imageUrl} alt="" />
-                ) : (
-                  <span className="text-muted">No image</span>
-                )}
-              </div>
-              <div className="inventory-card-body">
-                <h3 className="inventory-card-title">{getItemTitle(item)}</h3>
-                <div className="inventory-card-meta">
-                  <span>${item.price.toFixed(2)}</span>
-                  <span>Qty {item.quantity}</span>
-                  <span className="badge badge--blue">{getLookupStatusLabel(item.lookupStatus)}</span>
-                  {platforms.map(p => (
-                    <span key={p} className="badge">
-                      {MARKETPLACE_LABELS[p as keyof typeof MARKETPLACE_LABELS] ?? p}
-                    </span>
-                  ))}
-                </div>
-                <div className="inventory-card-tags" onClick={e => e.stopPropagation()}>
-                  <ItemTagBadges userItemId={item.id} maxVisible={4} />
-                </div>
-                {allowRemove && (
-                  <button
-                    type="button"
-                    className="btn-ghost btn-sm"
-                    style={{ marginTop: 12 }}
-                    onClick={e => {
-                      e.stopPropagation();
-                      onRemove(item.id);
-                    }}
-                  >
-                    Remove
-                  </button>
-                )}
-              </div>
-            </article>
-          );
+          return <article key={item.id} className={'inventory-card manage-item-card' + (checked ? ' inventory-card--selected' : '')}>
+            <div className="manage-card-top">
+              {selectable && <label className="manage-card-select"><input type="checkbox" checked={checked}
+                onChange={() => onToggleSelect?.(item.id)} aria-label={`Select ${getItemTitle(item)}`} /></label>}
+              {allowRemove && <details className="manage-card-menu">
+                <summary aria-label={`Actions for ${getItemTitle(item)}`} title={`Actions for ${getItemTitle(item)}`}>
+                  <MoreHorizontal size={17} aria-hidden="true" />
+                </summary>
+                <button type="button" className="btn-danger-ghost btn-sm" onClick={() => onRemove(item.id)}>Remove</button>
+              </details>}
+            </div>
+            <button type="button" className="manage-card-image" onClick={() => onSelect(item)} aria-label={`Edit ${getItemTitle(item)}`}>
+              {image ? <img src={image} alt="" loading="lazy" /> : <span>No image</span>}
+            </button>
+            <div className="manage-card-content">
+              <button type="button" className="inventory-title-button" onClick={() => onSelect(item)}>{getItemTitle(item)}</button>
+              <div className="manage-card-prices"><strong>{item.price > 0 ? `$${item.price.toFixed(2)}` : 'No price'}</strong><span>Qty {item.quantity}</span></div>
+              <p className="text-muted-sm">{item.condition || 'No condition'}{market != null ? ` · Market $${market.toFixed(2)}` : ''}</p>
+              {attention && <span className={`inventory-attention inventory-attention--${attentionTone}`}>{attention}</span>}
+              <ItemTagBadges userItemId={item.id} maxVisible={2} />
+            </div>
+          </article>;
         })}
       </div>
     </div>

@@ -2,16 +2,18 @@ import { requireApiAuth } from '@/lib/auth/server';
 import { searchItem } from '@/lib/search/itemSearch';
 import { serverEnv } from '@/lib/env/server';
 
-export async function GET(request: Request) {
+async function handleSearch(
+  request: Request,
+  input: { q?: string; upc?: string; sku?: string; refresh?: boolean; packType?: string },
+) {
   const auth = await requireApiAuth(request);
   if (auth instanceof Response) return auth;
 
-  const url = new URL(request.url);
-  const q = url.searchParams.get('q') ?? '';
-  const upc = url.searchParams.get('upc') ?? undefined;
-  const sku = url.searchParams.get('sku') ?? undefined;
-  const forceRefresh = url.searchParams.get('refresh') === '1';
-  const packType = url.searchParams.get('packType') ?? undefined;
+  const q = input.q?.trim() ?? '';
+  const upc = input.upc?.trim() || undefined;
+  const sku = input.sku?.trim() || undefined;
+  const forceRefresh = input.refresh === true;
+  const packType = input.packType?.trim() || undefined;
 
   if (!q && !upc && !sku) {
     return Response.json(
@@ -36,4 +38,36 @@ export async function GET(request: Request) {
       { status: 500 },
     );
   }
+}
+
+export async function POST(request: Request) {
+  let body: unknown;
+  try {
+    body = await request.json();
+  } catch {
+    return Response.json({ error: 'Request body must be valid JSON' }, { status: 400 });
+  }
+  if (!body || typeof body !== 'object') {
+    return Response.json({ error: 'Request body must be an object' }, { status: 400 });
+  }
+  const input = body as Record<string, unknown>;
+  return handleSearch(request, {
+    q: typeof input.q === 'string' ? input.q : '',
+    upc: typeof input.upc === 'string' ? input.upc : undefined,
+    sku: typeof input.sku === 'string' ? input.sku : undefined,
+    refresh: input.refresh === true,
+    packType: typeof input.packType === 'string' ? input.packType : undefined,
+  });
+}
+
+/** Backwards-compatible query-string entry point for existing clients. */
+export async function GET(request: Request) {
+  const url = new URL(request.url);
+  return handleSearch(request, {
+    q: url.searchParams.get('q') ?? '',
+    upc: url.searchParams.get('upc') ?? undefined,
+    sku: url.searchParams.get('sku') ?? undefined,
+    refresh: url.searchParams.get('refresh') === '1',
+    packType: url.searchParams.get('packType') ?? undefined,
+  });
 }

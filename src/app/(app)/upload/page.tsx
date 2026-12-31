@@ -4,7 +4,7 @@ import './page.css';
 
 import { useEffect, useState, useRef, type DragEvent, type ChangeEvent, type ReactNode } from 'react';
 import { useRouter } from 'next/navigation';
-import { useInventory } from '@/contexts/InventoryContext';
+import { useInventoryActions } from '@/contexts/InventoryContext';
 import { useToast } from '@/contexts/ToastContext';
 import { useUserSettings } from '@/contexts/UserSettingsContext';
 import {
@@ -71,7 +71,7 @@ function previewRowToDraft(row: CsvPreviewRow): EntryReviewDraft {
 }
 
 export default function Page() {
-  const { addItem, applyReviewToItem, removeItem } = useInventory();
+  const { addItem, applyReviewToItem, removeItem } = useInventoryActions();
   const toast = useToast();
   const router = useRouter();
   const { settings } = useUserSettings();
@@ -109,7 +109,7 @@ export default function Page() {
     draftPricing,
   });
 
-  const [activeTab, setActiveTab] = useState<UploadTabId>('single');
+  const [activeTab, setActiveTab] = useState<UploadTabId>('bulk');
   const [manualInput, setManualInput] = useState('');
   const [bulkText, setBulkText] = useState('');
   const [isDragging, setIsDragging] = useState(false);
@@ -162,9 +162,10 @@ export default function Page() {
   const handleImportBulkAsDrafts = async () => {
     const drafts = bulkDraftsFromText();
     if (!drafts.length || importingDrafts) return;
-    const { saved, failed } = await importEntriesAsDrafts(drafts);
+    const { saved, failed, failedIndices } = await importEntriesAsDrafts(drafts);
     if (saved > 0) {
-      setBulkText('');
+      const lines = bulkText.split(/\r?\n/).map(line => line.trim()).filter(Boolean);
+      setBulkText(failedIndices.map(index => lines[index]).filter(Boolean).join('\n'));
       toast.success(
         saved === 1
           ? 'Imported 1 item as draft. Online lookup will finish in the background.'
@@ -282,9 +283,9 @@ export default function Page() {
   const handleImportCsvAsDrafts = async () => {
     if (!csvPreview.length || importingDrafts) return;
     const drafts = csvPreview.map(previewRowToDraft);
-    const { saved, failed } = await importEntriesAsDrafts(drafts);
+    const { saved, failed, failedIndices } = await importEntriesAsDrafts(drafts);
     if (saved > 0) {
-      setCsvPreview([]);
+      setCsvPreview(failedIndices.map(index => csvPreview[index]!).filter(Boolean));
       setPasteText('');
       toast.success(
         saved === 1

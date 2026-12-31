@@ -39,6 +39,7 @@ export function CaseFormatToolbar({ value, onChange, onFormatted, onFormatSelect
 
 interface LabeledFieldWithCaseProps {
   label: ReactNode;
+  headerActions?: ReactNode;
   value: string;
   onChange: (value: string) => void;
   onFormatted?: () => void;
@@ -53,6 +54,7 @@ interface LabeledFieldWithCaseProps {
 
 export function LabeledFieldWithCase({
   label,
+  headerActions,
   value,
   onChange,
   onFormatted,
@@ -71,14 +73,17 @@ export function LabeledFieldWithCase({
           {label}
           {required && <span className="required-mark"> *</span>}
         </span>
-        {!readOnly && (
-          <CaseFormatToolbar
-            value={value}
-            onChange={onChange}
-            onFormatted={onFormatted}
-            onFormatSelect={onFormatSelect}
-          />
-        )}
+        <div className="detail-field-header-actions">
+          {headerActions}
+          {!readOnly && (
+            <CaseFormatToolbar
+              value={value}
+              onChange={onChange}
+              onFormatted={onFormatted}
+              onFormatSelect={onFormatSelect}
+            />
+          )}
+        </div>
       </div>
       {multiline ? (
         <textarea

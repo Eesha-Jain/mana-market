@@ -1,221 +1,163 @@
 'use client';
 
-import { useEffect, useRef, useState } from 'react';
-import { useInventory } from '@/contexts/InventoryContext';
-import type { UserItemWithCatalog } from '@/types';
-import { LOOKUP_STATUS } from '@/types';
+import { useEffect, useRef } from 'react';
+import { useAuth } from '@/contexts/AuthContext';
+import { useInventoryActions } from '@/contexts/InventoryContext';
 import { useToast } from '@/contexts/ToastContext';
-import { searchProduct } from '@/utils/search';
-import { resolveSearchParams } from '@/utils/search';
-import { findNextLookupCandidate, hasCatalogBarcodeMatch } from '@/utils/items';
-import { productToCatalogSnapshot } from '@/utils/items';
+import { LOOKUP_STATUS } from '@/types';
+import {
+  claimNextLookupJobAction,
+  finishLookupJobAction,
+} from '@/lib/inventory/actions';
 import { getAccessToken } from '@/lib/supabase/client';
-import { upsertCatalogForUserItemAction } from '@/lib/inventory/actions';
+import { productToCatalogSnapshot } from '@/utils/items';
+import { resolveSearchParams, searchProduct } from '@/utils/search';
 
+const IDLE_POLL_MS = 12_000;
+const DEFAULT_TEXT_COOLDOWN_MS = 150;
+
+/** App-driven worker for durable, database-claimed lookup jobs. */
 export function SearchProcessor() {
-  const {
-    items,
-    updateItem,
-    lookupRetryIds,
-    lookupPriorityIds,
-    clearLookupRetry,
-    clearLookupPriority,
-    getItemSnapshot,
-  } = useInventory();
+  const { user } = useAuth();
+  const userId = user?.id;
+  const { patchItemLocal } = useInventoryActions();
   const toast = useToast();
   const busy = useRef(false);
-  const staleSearchRecoveryDone = useRef(false);
-  const nextCooldownMs = useRef(150);
-  const lastUnavailableToastRef = useRef<string | null>(null);
-  const [workerTick, setWorkerTick] = useState(0);
-
+  const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const cooldownUntil = useRef(0);
+  const lastWorkerError = useRef<string | null>(null);
   useEffect(() => {
-    if (!items.length) {
-      staleSearchRecoveryDone.current = false;
-      return;
+    if (!userId) return;
+    let active = true;
+
+    function schedule(delay: number) {
+      if (!active) return;
+      if (timer.current) clearTimeout(timer.current);
+      timer.current = setTimeout(() => {
+        timer.current = null;
+        if (!active) return;
+        if (busy.current) {
+          schedule(1000);
+          return;
+        }
+        const remaining = cooldownUntil.current - Date.now();
+        if (remaining > 0) {
+          schedule(remaining);
+          return;
+        }
+        busy.current = true;
+        void runNextJob();
+      }, delay);
     }
 
-    // A browser close/reload can leave persisted rows marked "searching" even
-    // though no worker is alive anymore. Recover those once on inventory load.
-    if (!staleSearchRecoveryDone.current && items.length > 0) {
-      staleSearchRecoveryDone.current = true;
-      const staleItems = items.filter(item => item.lookupStatus === LOOKUP_STATUS.Searching);
-      if (staleItems.length) {
-        for (const item of staleItems) {
-          updateItem(item.id, { lookupStatus: LOOKUP_STATUS.Idle });
-        }
-        return;
-      }
-    }
+    const wake = () => {
+      if (document.visibilityState === 'hidden' || busy.current) return;
+      schedule(Math.max(0, cooldownUntil.current - Date.now()));
+    };
 
-    const cachedMatch = items.find(
-      item =>
-        item.lookupStatus === LOOKUP_STATUS.Idle &&
-        !lookupRetryIds.has(item.id) &&
-        hasCatalogBarcodeMatch(item),
-    );
-    if (cachedMatch) {
-      updateItem(cachedMatch.id, { lookupStatus: LOOKUP_STATUS.Found });
-      return;
-    }
+    // Poll even when hidden. Browsers may delay timers in background tabs.
+    schedule(Math.max(0, cooldownUntil.current - Date.now()));
+    window.addEventListener('lookup-queue-updated', wake);
+    window.addEventListener('focus', wake);
+    window.addEventListener('online', wake);
+    document.addEventListener('visibilitychange', wake);
 
-    const next = findNextLookupCandidate(items, lookupRetryIds, lookupPriorityIds);
-    if (!next || busy.current) return;
-
-    const isRetry = lookupRetryIds.has(next.id);
-    busy.current = true;
-    clearLookupPriority(next.id);
-    nextCooldownMs.current = next.originalUpc ? 10_000 : 150;
-    updateItem(next.id, { lookupStatus: LOOKUP_STATUS.Searching });
-
-    processItem(next.id, next.query, next.originalUpc, next.originalSku, next.catalog)
-      .catch(error => {
-        const current = getItemSnapshot(next.id);
-        if (current?.lookupStatus === LOOKUP_STATUS.Searching) {
-          const reason = error instanceof Error ? error.message : 'Lookup failed unexpectedly.';
-          updateItem(next.id, { lookupStatus: LOOKUP_STATUS.Unavailable });
-          toast.error(`Lookup failed for "${next.query}": ${reason}`);
-        }
-      })
-      .finally(() => {
-        // Clear the marker regardless of outcome so a failing item cannot loop.
-        if (isRetry) clearLookupRetry(next.id);
-        // An edited query or a modal finishing first can cancel this worker's
-        // claim; never leave a row looking active after this request exits.
-        if (getItemSnapshot(next.id)?.lookupStatus === LOOKUP_STATUS.Searching) {
-          updateItem(next.id, { lookupStatus: LOOKUP_STATUS.Idle });
-        }
-        // UPC Item DB's public tier recommends one lookup every 10 seconds.
-        const cooldownMs = nextCooldownMs.current;
-        setTimeout(() => {
-          busy.current = false;
-          setWorkerTick(tick => tick + 1);
-        }, cooldownMs);
-      });
-
-    async function processItem(
-      id: string,
-      query: string,
-      originalUpc?: string | null,
-      originalSku?: string | null,
-      existingCatalog?: UserItemWithCatalog['catalog'],
-    ) {
-      const { query: searchQuery, upc, sku } = resolveSearchParams(query, {
-        originalUpc: originalUpc ?? undefined,
-        originalSku: originalSku ?? undefined,
-      });
-
-      const result = await searchProduct(searchQuery, upc, sku, {
-        forceRefresh: isRetry,
-      }).catch(() => ({
-        type: 'unavailable' as const,
-        reason: 'network error',
-        providerCooldownMs: nextCooldownMs.current,
-      }));
-      if ('providerCooldownMs' in result) {
-        nextCooldownMs.current = result.providerCooldownMs ?? nextCooldownMs.current;
-      }
-
-      // Manual Look up may have finished while we were in flight — don't clobber it.
-      const current = getItemSnapshot(id);
-      if (!current || current.lookupStatus !== LOOKUP_STATUS.Searching) {
-        return;
-      }
-      // Query was edited for a manual look up that is still claiming Searching.
-      if (current.query !== query) {
-        return;
-      }
-
-      if (result.type === 'found') {
+    async function runNextJob() {
+      let cooldownMs = IDLE_POLL_MS;
+      let claimedJob = false;
+      try {
         const token = await getAccessToken();
-        if (token) {
-          try {
-            // Re-check after the await — modal may have won the race.
-            const stillOurs = getItemSnapshot(id);
-            if (
-              !stillOurs ||
-              stillOurs.lookupStatus !== LOOKUP_STATUS.Searching ||
-              stillOurs.query !== query
-            ) {
-              return;
-            }
-            const saved = await upsertCatalogForUserItemAction(token, id, {
+        if (!token) return;
+
+        const job = await claimNextLookupJobAction(token);
+        if (!job) return;
+        claimedJob = true;
+
+        if (active) patchItemLocal(job.userItemId, { lookupStatus: LOOKUP_STATUS.Searching });
+        const startedAt = Date.now();
+        const { query, upc, sku } = resolveSearchParams(job.querySnapshot, {
+          originalUpc: job.upcSnapshot ?? undefined,
+          originalSku: job.skuSnapshot ?? undefined,
+        });
+
+        const result = await searchProduct(query, upc, sku, {
+          forceRefresh: job.forceRefresh,
+        });
+        if ('providerCooldownMs' in result && typeof result.providerCooldownMs === 'number') {
+          cooldownMs = result.providerCooldownMs;
+        } else if (upc) {
+          cooldownMs = 10_000;
+        } else {
+          cooldownMs = DEFAULT_TEXT_COOLDOWN_MS;
+        }
+
+        const completion = {
+          jobId: job.id,
+          userItemId: job.userItemId,
+          leaseToken: job.leaseToken!,
+          result,
+          providerTimings: { ...(result.providerTimings ?? {}), totalMs: Date.now() - startedAt },
+          providerCooldownMs: cooldownMs,
+        };
+
+        if (result.type === 'found') {
+          const saved = await finishLookupJobAction(token, {
+            ...completion,
+            status: 'found',
+            catalog: {
               upc: result.product.upc ?? upc ?? null,
               asin: result.product.asin ?? null,
               title: result.product.title,
               description: result.product.description,
               catalogSnapshot: productToCatalogSnapshot(result.product),
-            });
-            const afterSave = getItemSnapshot(id);
-            if (
-              !afterSave ||
-              afterSave.lookupStatus !== LOOKUP_STATUS.Searching ||
-              afterSave.query !== query
-            ) {
-              return;
-            }
-            updateItem(id, {
-              lookupStatus: LOOKUP_STATUS.Found,
-              catalog: saved.catalog,
-              itemId: saved.itemId,
-            });
-            return;
-          } catch {
-            // fall through to local update
-          }
-        }
-        const stillOurs = getItemSnapshot(id);
-        if (
-          !stillOurs ||
-          stillOurs.lookupStatus !== LOOKUP_STATUS.Searching ||
-          stillOurs.query !== query
-        ) {
+            },
+          });
+          if (active && saved.applied && saved.item) patchItemLocal(job.userItemId, saved.item);
           return;
         }
-        updateItem(id, { lookupStatus: LOOKUP_STATUS.Found });
-        return;
-      }
 
-      if (result.type === 'ambiguous') {
-        updateItem(id, {
-          lookupStatus: LOOKUP_STATUS.Ambiguous,
-          catalog: existingCatalog
-            ? {
-                ...existingCatalog,
-                catalogSnapshot: {
-                  ...existingCatalog.catalogSnapshot,
-                  ambiguousResults: result.results.map(productToCatalogSnapshot),
-                },
-              }
-            : null,
+        if (result.type === 'ambiguous') {
+          const saved = await finishLookupJobAction(token, {
+            ...completion,
+            status: 'ambiguous',
+          });
+          if (active && saved.applied && saved.item) patchItemLocal(job.userItemId, saved.item);
+          return;
+        }
+
+        const status = result.type === 'not_found' ? 'not_found' : 'unavailable';
+        const saved = await finishLookupJobAction(token, {
+          ...completion,
+          status,
+          error: result.type === 'unavailable' ? { reason: result.reason } : null,
         });
-        return;
-      }
-
-      if (result.type === 'not_found' || result.type === 'unavailable') {
-        if (result.type === 'unavailable') {
-          const reason = result.reason || 'Product lookup is unavailable.';
-          if (reason !== lastUnavailableToastRef.current) {
-            lastUnavailableToastRef.current = reason;
-            toast.error(`Lookup failed for "${query}": ${reason}`);
-          }
-          updateItem(id, { lookupStatus: LOOKUP_STATUS.Unavailable });
-          return;
+        if (active && saved.applied && saved.item) patchItemLocal(job.userItemId, saved.item);
+        if (active && result.type === 'unavailable' && result.reason !== lastWorkerError.current) {
+          lastWorkerError.current = result.reason;
+          toast.error(`Lookup failed for "${job.querySnapshot}": ${result.reason}`);
         }
-        updateItem(id, { lookupStatus: LOOKUP_STATUS.NotFound });
+      } catch (error) {
+        const message = error instanceof Error ? error.message : 'Lookup worker failed.';
+        if (active && message !== lastWorkerError.current) {
+          lastWorkerError.current = message;
+          toast.error(message);
+        }
+      } finally {
+        cooldownUntil.current = claimedJob ? Date.now() + cooldownMs : 0;
+        busy.current = false;
+        schedule(cooldownMs);
       }
     }
-  }, [
-    items,
-    lookupRetryIds,
-    lookupPriorityIds,
-    updateItem,
-    clearLookupRetry,
-    clearLookupPriority,
-    getItemSnapshot,
-    toast,
-    workerTick,
-  ]);
+    return () => {
+      active = false;
+      window.removeEventListener('lookup-queue-updated', wake);
+      window.removeEventListener('focus', wake);
+      window.removeEventListener('online', wake);
+      document.removeEventListener('visibilitychange', wake);
+      if (timer.current) clearTimeout(timer.current);
+      timer.current = null;
+    };
+  }, [userId, patchItemLocal, toast]);
 
   return null;
 }

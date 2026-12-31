@@ -7,6 +7,7 @@ import {
   useRef,
   useState,
   useCallback,
+  useMemo,
   type ReactNode,
 } from 'react';
 import type { Product, UserItem, UserItemWithCatalog, ItemSource, WorkflowStatus } from '../types';
@@ -18,6 +19,8 @@ import { useUserSettings } from './UserSettingsContext';
 import { resolveMarketPricePreference, type UserSettings } from '../utils/settings';
 import { getAccessToken } from '@/lib/supabase/client';
 import {
+  cancelLookupJobsForItemAction,
+  enqueueLookupJobsAction,
   createUserItemAction,
   deleteUserItemAction,
   fetchInventoryAction,
@@ -59,6 +62,8 @@ interface InventoryContextType {
     overrides?: Partial<UserItem> & { product?: Product },
   ) => Promise<UserItemWithCatalog>;
   updateItem: (id: string, updates: Partial<UserItemWithCatalog>) => void;
+  /** Apply worker state/results locally; the lookup job action persists them. */
+  patchItemLocal: (id: string, updates: Partial<UserItemWithCatalog>) => void;
   /** Persist review fields (+ optional catalog) immediately — used by upload modal. */
   applyReviewToItem: (
     id: string,
@@ -67,21 +72,20 @@ interface InventoryContextType {
   removeItem: (id: string) => void;
   refreshItems: (workflowStatus?: WorkflowStatus) => Promise<void>;
   getItemsByWorkflow: (status: WorkflowStatus) => UserItemWithCatalog[];
-  /** Ids queued for a forced re-lookup, even if they already have a match. */
-  lookupRetryIds: ReadonlySet<string>;
-  /** User-prioritized lookup ids, in queue order. */
-  lookupPriorityIds: readonly string[];
   /** Queue an item for a fresh online lookup that ignores its current match. */
-  requestLookupRetry: (id: string | string[]) => void;
+  requestLookupRetry: (
+    id: string | string[],
+    options?: { query?: string; prioritize?: boolean },
+  ) => Promise<void>;
   /** Move a queued or unresolved item to the front when the user opens it. */
-  prioritizeLookup: (id: string) => void;
-  clearLookupPriority: (id: string) => void;
-  clearLookupRetry: (id: string) => void;
+  prioritizeLookup: (id: string) => Promise<void>;
   /** Latest in-memory item snapshot (avoids stale closures in background workers). */
   getItemSnapshot: (id: string) => UserItemWithCatalog | undefined;
 }
 
 const InventoryContext = createContext<InventoryContextType | null>(null);
+type InventoryActionsContextType = Omit<InventoryContextType, 'items' | 'isLoading' | 'getItemsByWorkflow'>;
+const InventoryActionsContext = createContext<InventoryActionsContextType | null>(null);
 
 function pricingSourceFromSettings(settings: UserSettings): UserItem['pricingSource'] {
   const pref = resolveMarketPricePreference(settings);
@@ -101,8 +105,6 @@ export function InventoryProvider({ children }: { children: ReactNode }) {
   // Keep the first inventory snapshot for this signed-in user for the lifetime
   // of the app shell. Route changes must not trigger another full DB read.
   const loadedUserIdRef = useRef<string | null>(null);
-  const [lookupRetryIds, setLookupRetryIds] = useState<Set<string>>(new Set());
-  const [lookupPriorityIds, setLookupPriorityIds] = useState<string[]>([]);
 
   const dispatchItems = useCallback((action: Action) => {
     setItems(prev => {
@@ -138,8 +140,6 @@ export function InventoryProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     if (!user) {
       loadedUserIdRef.current = null;
-      setLookupRetryIds(new Set());
-      setLookupPriorityIds([]);
       dispatchItems({ type: 'CLEAR_ITEMS' });
       setIsLoading(false);
       return;
@@ -159,7 +159,7 @@ export function InventoryProvider({ children }: { children: ReactNode }) {
     };
   }, []);
 
-  const addItem = async (
+  const addItem = useCallback(async (
     query: string,
     source: ItemSource = 'manual',
     overrides: Partial<UserItem> & { product?: Product } = {},
@@ -176,9 +176,7 @@ export function InventoryProvider({ children }: { children: ReactNode }) {
       overrides: {
         pricingSource: pricingSourceFromSettings(settings),
         ...itemOverrides,
-        lookupStatus:
-          itemOverrides.lookupStatus ??
-          (product ? LOOKUP_STATUS.Found : LOOKUP_STATUS.Idle),
+        lookupStatus: itemOverrides.lookupStatus ?? (product ? LOOKUP_STATUS.Found : LOOKUP_STATUS.Idle),
       },
       catalog: product
         ? {
@@ -192,10 +190,11 @@ export function InventoryProvider({ children }: { children: ReactNode }) {
     });
 
     dispatchItems({ type: 'ADD_ITEM', item });
+    window.dispatchEvent(new Event('lookup-queue-updated'));
     return item;
-  };
+  }, [dispatchItems, settings, user]);
 
-  const updateItem = (id: string, updates: Partial<UserItemWithCatalog>) => {
+  const updateItem = useCallback((id: string, updates: Partial<UserItemWithCatalog>) => {
     const previous = itemsRef.current.find(i => i.id === id);
     dispatchItems({ type: 'UPDATE_ITEM', id, updates });
 
@@ -221,9 +220,16 @@ export function InventoryProvider({ children }: { children: ReactNode }) {
         });
       }, 400),
     );
-  };
+  }, [dispatchItems, toast, user]);
 
-  const applyReviewToItem = async (
+  const patchItemLocal = useCallback(
+    (id: string, updates: Partial<UserItemWithCatalog>) => {
+      dispatchItems({ type: 'UPDATE_ITEM', id, updates });
+    },
+    [dispatchItems],
+  );
+
+  const applyReviewToItem = useCallback(async (
     id: string,
     updates: Partial<UserItem> & { product?: Product; clearCatalog?: boolean },
   ): Promise<UserItemWithCatalog> => {
@@ -234,14 +240,25 @@ export function InventoryProvider({ children }: { children: ReactNode }) {
     const { product, clearCatalog, ...itemUpdates } = updates;
     const existing = itemsRef.current.find(i => i.id === id);
     if (!existing) throw new Error('Item not found');
+    const lookupInputsChanged =
+      (itemUpdates.query !== undefined && itemUpdates.query !== existing.query) ||
+      (itemUpdates.originalUpc !== undefined && itemUpdates.originalUpc !== existing.originalUpc) ||
+      (itemUpdates.originalSku !== undefined && itemUpdates.originalSku !== existing.originalSku);
+    const shouldRestartLookup = !product && lookupInputsChanged && !existing.itemId;
+
+    if (shouldRestartLookup) {
+      await cancelLookupJobsForItemAction(token, id);
+    }
 
     let next: UserItemWithCatalog = {
       ...existing,
       ...itemUpdates,
+      ...(shouldRestartLookup ? { lookupStatus: LOOKUP_STATUS.Idle, lookupCandidates: [] } : {}),
       updatedAt: new Date().toISOString(),
     };
 
     if (product) {
+      await cancelLookupJobsForItemAction(token, id);
       next = await upsertCatalogForUserItemAction(token, id, {
         upc: product.upc ?? itemUpdates.originalUpc ?? existing.originalUpc ?? null,
         asin: product.asin ?? null,
@@ -253,6 +270,7 @@ export function InventoryProvider({ children }: { children: ReactNode }) {
         ...next,
         ...itemUpdates,
         catalog: next.catalog ?? existing.catalog,
+        lookupCandidates: [],
         updatedAt: new Date().toISOString(),
       };
     } else if (clearCatalog) {
@@ -267,13 +285,17 @@ export function InventoryProvider({ children }: { children: ReactNode }) {
       const { catalog: _catalog, ...userItem } = next;
       await updateUserItemAction(token, userItem);
       dispatchItems({ type: 'UPDATE_ITEM', id, updates: next });
+      if (shouldRestartLookup) {
+        await enqueueLookupJobsAction(token, [id], { force: true });
+        window.dispatchEvent(new Event('lookup-queue-updated'));
+      }
       return next;
     } catch (err) {
       throw new Error(formatSchemaOrDbError(err, 'Failed to save item.'));
     }
-  };
+  }, [dispatchItems, user]);
 
-  const removeItem = (id: string) => {
+  const removeItem = useCallback((id: string) => {
     const previous = itemsRef.current.find(i => i.id === id);
     dispatchItems({ type: 'REMOVE_ITEM', id });
     void getAccessToken().then(token => {
@@ -286,67 +308,55 @@ export function InventoryProvider({ children }: { children: ReactNode }) {
         toast.error(err instanceof Error ? err.message : 'Failed to delete item');
       });
     });
-  };
+  }, [dispatchItems, toast]);
 
   const requestLookupRetry = useCallback(
-    (id: string | string[]) => {
+    async (id: string | string[], options: { query?: string; prioritize?: boolean } = {}) => {
       const ids = [...new Set(Array.isArray(id) ? id : [id])];
       if (!ids.length) return;
-      setLookupPriorityIds(prev => [...ids, ...prev.filter(value => !ids.includes(value))]);
-      setLookupRetryIds(prev => {
-        const next = new Set(prev);
-        for (const value of ids) next.add(value);
-        return next;
+      const token = await getAccessToken();
+      if (!token) throw new Error('Not signed in');
+      const queryByItem = options.query && ids.length === 1 ? { [ids[0]!]: options.query } : undefined;
+      await enqueueLookupJobsAction(token, ids, {
+        force: true,
+        prioritize: options.prioritize,
+        queryByItem,
       });
       for (const value of ids) {
         dispatchItems({
           type: 'UPDATE_ITEM',
           id: value,
-          updates: { lookupStatus: LOOKUP_STATUS.Idle },
+          updates: {
+            lookupStatus: LOOKUP_STATUS.Idle,
+            ...(queryByItem ? { query: queryByItem[value] } : {}),
+          },
         });
       }
+      window.dispatchEvent(new Event('lookup-queue-updated'));
     },
     [dispatchItems],
   );
 
   const prioritizeLookup = useCallback(
-    (id: string) => {
+    async (id: string) => {
       const item = itemsRef.current.find(candidate => candidate.id === id);
       if (!item) return;
 
-      if (
+      const force =
         item.lookupStatus === LOOKUP_STATUS.NotFound ||
         item.lookupStatus === LOOKUP_STATUS.Unavailable ||
-        item.lookupStatus === LOOKUP_STATUS.Ambiguous
-      ) {
-        setLookupRetryIds(prev => new Set(prev).add(id));
-        dispatchItems({
-          type: 'UPDATE_ITEM',
-          id,
-          updates: { lookupStatus: LOOKUP_STATUS.Idle },
-        });
-      } else if (item.lookupStatus !== LOOKUP_STATUS.Idle) {
-        // An active lookup is already ahead of every queued item.
+        item.lookupStatus === LOOKUP_STATUS.Ambiguous;
+      if (item.lookupStatus === LOOKUP_STATUS.Searching || item.lookupStatus === LOOKUP_STATUS.Found) {
         return;
       }
-
-      setLookupPriorityIds(prev => [id, ...prev.filter(value => value !== id)]);
+      const token = await getAccessToken();
+      if (!token) throw new Error('Not signed in');
+      await enqueueLookupJobsAction(token, [id], { force, prioritize: true });
+      dispatchItems({ type: 'UPDATE_ITEM', id, updates: { lookupStatus: LOOKUP_STATUS.Idle } });
+      window.dispatchEvent(new Event('lookup-queue-updated'));
     },
     [dispatchItems],
   );
-
-  const clearLookupPriority = useCallback((id: string) => {
-    setLookupPriorityIds(prev => prev.filter(value => value !== id));
-  }, []);
-
-  const clearLookupRetry = useCallback((id: string) => {
-    setLookupRetryIds(prev => {
-      if (!prev.has(id)) return prev;
-      const next = new Set(prev);
-      next.delete(id);
-      return next;
-    });
-  }, []);
 
   const getItemSnapshot = useCallback(
     (id: string) => itemsRef.current.find(i => i.id === id),
@@ -356,34 +366,37 @@ export function InventoryProvider({ children }: { children: ReactNode }) {
   const getItemsByWorkflow = (status: WorkflowStatus) =>
     items.filter(i => i.workflowStatus === status);
 
+  const actions = useMemo<InventoryActionsContextType>(() => ({
+    addItem,
+    updateItem,
+    patchItemLocal,
+    applyReviewToItem,
+    removeItem,
+    refreshItems,
+    requestLookupRetry,
+    prioritizeLookup,
+    getItemSnapshot,
+  }), [addItem, applyReviewToItem, getItemSnapshot, patchItemLocal, prioritizeLookup, refreshItems, removeItem, requestLookupRetry, updateItem]);
+
   return (
-    <InventoryContext.Provider
-      value={{
-        items,
-        isLoading,
-        addItem,
-        updateItem,
-        applyReviewToItem,
-        removeItem,
-        refreshItems,
-        getItemsByWorkflow,
-        lookupRetryIds,
-        lookupPriorityIds,
-        requestLookupRetry,
-        prioritizeLookup,
-        clearLookupPriority,
-        clearLookupRetry,
-        getItemSnapshot,
-      }}
-    >
-      {children}
-    </InventoryContext.Provider>
+    <InventoryActionsContext.Provider value={actions}>
+      <InventoryContext.Provider value={{ items, isLoading, ...actions, getItemsByWorkflow }}>
+        {children}
+      </InventoryContext.Provider>
+    </InventoryActionsContext.Provider>
   );
 }
 
 export function useInventory() {
   const ctx = useContext(InventoryContext);
   if (!ctx) throw new Error('useInventory must be inside <InventoryProvider>');
+  return ctx;
+}
+
+/** Subscribe to stable inventory operations without rerendering for item changes. */
+export function useInventoryActions() {
+  const ctx = useContext(InventoryActionsContext);
+  if (!ctx) throw new Error('useInventoryActions must be inside <InventoryProvider>');
   return ctx;
 }
 

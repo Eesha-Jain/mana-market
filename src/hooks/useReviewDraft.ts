@@ -144,6 +144,8 @@ export function useReviewDraft({ data, matchedProduct, onConfirm }: UseReviewDra
     preferredImageSource:
       data.variant === 'photo' && data.photoUrl ? 'user' : 'catalog',
   }));
+  const imageSelectionEditedRef = useRef(false);
+  const imageSelectionReviewKeyRef = useRef(reviewItemKey);
 
   useEffect(() => {
     setLineAssignments(initialAssignments);
@@ -155,12 +157,25 @@ export function useReviewDraft({ data, matchedProduct, onConfirm }: UseReviewDra
     setPercentBelow(pricingDefaults.percentBelow);
     setManualPrice(pricingDefaults.manualPrice);
     initialPricingRef.current = pricingDefaults;
-    setImageSelection({
-      selectedUrls: initialSelectedUrl ? [initialSelectedUrl] : [],
-      userImageUrl: undefined,
-      preferredImageSource:
-        data.variant === 'photo' && data.photoUrl ? 'user' : 'catalog',
-    });
+    if (imageSelectionReviewKeyRef.current !== reviewItemKey) {
+      imageSelectionReviewKeyRef.current = reviewItemKey;
+      imageSelectionEditedRef.current = false;
+      setImageSelection({
+        selectedUrls: initialSelectedUrl ? [initialSelectedUrl] : [],
+        userImageUrl: undefined,
+        preferredImageSource:
+          data.variant === 'photo' && data.photoUrl ? 'user' : 'catalog',
+      });
+    } else if (!imageSelectionEditedRef.current && initialSelectedUrl) {
+      // A lookup refresh can replace its candidates or return none. Keep the
+      // current selection in that case; only seed a selection if it is empty.
+      setImageSelection(current => current.selectedUrls.length > 0 ? current : {
+        selectedUrls: [initialSelectedUrl],
+        userImageUrl: current.userImageUrl,
+        preferredImageSource:
+          data.variant === 'photo' && data.photoUrl ? 'user' : 'catalog',
+      });
+    }
   }, [
     reviewItemKey,
     initialAssignments,
@@ -204,6 +219,11 @@ export function useReviewDraft({ data, matchedProduct, onConfirm }: UseReviewDra
     () => collectReviewImageCandidates(data, activeProduct, imageSelection.userImageUrl),
     [data, activeProduct, imageSelection.userImageUrl],
   );
+
+  const updateImageSelection = (selection: ProductImageSelection) => {
+    imageSelectionEditedRef.current = true;
+    setImageSelection(selection);
+  };
 
   const market = activeProduct
     ? resolveProductMarketPrice(activeProduct, marketPricePreference, selectedMarketPriceSource)
@@ -431,7 +451,7 @@ export function useReviewDraft({ data, matchedProduct, onConfirm }: UseReviewDra
     descriptionCaseUsed,
     setDescriptionCaseUsed,
     imageSelection,
-    setImageSelection,
+    setImageSelection: updateImageSelection,
     imageCandidates,
     market,
     yourPrice,
