@@ -15,9 +15,21 @@ export async function POST(request: Request) {
     const result = await searchEbayProductData(query, {
       expectedQuantity: packQuantityFromTitle(query),
       limit: 20,
+      forceRefresh: process.env.NODE_ENV !== 'production',
     });
-    return Response.json({ candidates: result.candidates, summary: result.comps });
-  } catch {
+    return Response.json({
+      candidates: result.candidates,
+      summary: result.comps,
+      ...(process.env.NODE_ENV !== 'production' ? { debug: result.debug } : {}),
+    });
+  } catch (error) {
+    if (process.env.NODE_ENV !== 'production') {
+      console.error('[marketplace comparisons]', error);
+      return Response.json({
+        error: 'Could not load marketplace comparisons',
+        diagnostic: error instanceof Error ? error.message : String(error),
+      }, { status: 502 });
+    }
     return Response.json({ error: 'Could not load marketplace comparisons' }, { status: 502 });
   }
 }

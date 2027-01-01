@@ -129,18 +129,22 @@ export async function getEbayApplicationToken(): Promise<string | null> {
       body: params.toString(),
       cache: 'no-store',
     });
-    if (!response.ok) return null;
+    if (!response.ok) {
+      const details = await response.text();
+      throw new Error(`eBay token request failed (${response.status}): ${details.slice(0, 500)}`);
+    }
 
     const body = (await response.json()) as EbayTokenResponse;
-    if (!body.access_token) return null;
+    if (!body.access_token) throw new Error('eBay token response did not contain an access token');
 
     appTokenCache = {
       token: body.access_token,
       expiresAt: Date.now() + (body.expires_in ?? 7200) * 1000,
     };
     return appTokenCache.token;
-  } catch {
-    return null;
+  } catch (error) {
+    if (error instanceof Error) throw error;
+    throw new Error('eBay token request failed');
   }
 }
 

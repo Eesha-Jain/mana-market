@@ -230,7 +230,7 @@
   display: grid;
   grid-template-columns: minmax(250px, .72fr) minmax(420px, 1.28fr);
   align-items: start;
-  gap: 22px;
+  gap: 18px;
 }
 .compact-editor-context,
 .compact-editor-form { min-width: 0; }
@@ -249,15 +249,29 @@
   width: auto;
   max-height: none;
   overflow: visible;
-  margin: 12px 0 0;
+  margin: 8px 0 0;
   padding: 0;
   border: 0;
   background: transparent;
   box-shadow: none;
 }
-.compact-editor-context > .listing-price-comparison { margin: 0 0 16px; }
-.compact-editor-existing-title { margin: 0 0 8px; }
-.listing-price-comparison--compact { display: grid; gap: 10px; padding: 0; margin: 0; border: 0; background: transparent; }
+.compact-editor-context .original-input-body--compact { gap: 6px; }
+.compact-editor-context .original-input-body--compact .original-input-raw {
+  padding: 7px 9px;
+  font-size: .78rem;
+  line-height: 1.4;
+}
+.compact-editor-context .original-input-meta {
+  margin: 0;
+  color: var(--text-muted);
+  font-size: .75rem;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+.compact-editor-context .original-input-meta strong { color: var(--text); }
+.compact-editor-context > .listing-price-comparison { margin: 0 0 12px; }
+.compact-editor-existing-title { margin: 0 0 6px; }
+.listing-price-comparison--compact { display: grid; gap: 7px; padding: 0; margin: 0; border: 0; background: transparent; }
 .market-source-compact-list { display: grid; gap: 4px; }
 .market-source-compact-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 4px; padding: 4px 6px; border-radius: 6px; }
 .market-source-compact-row.is-selected { background: color-mix(in srgb, var(--accent) 10%, var(--surface)); }
@@ -293,7 +307,7 @@ button.market-source-compact-select { cursor: pointer; }
   overflow-wrap: anywhere;
 }
 .manage-original-source-text strong { color: var(--accent); font-weight: 750; }
-.compact-editor-form { padding-left: 22px; border-left: 1px solid var(--border); }
+.compact-editor-form { padding-left: 18px; border-left: 1px solid var(--border); }
 .compact-editor-image-section { margin-bottom: 14px; }
 .compact-editor-images { max-width: 100%; margin: 0 auto; }
 .compact-editor-context .product-image-picker { gap: 8px; }
@@ -458,7 +472,7 @@ button.market-source-chip { cursor: pointer; }
 .tag-add-create:hover { background: var(--surface-2); }
 .tag-add-create { border-top: 1px solid var(--border); color: var(--accent); font-weight: 600; }
 .tag-add-empty { padding: 8px 10px; color: var(--text-muted); font-size: .8rem; }
-.compact-editor-form .item-detail-form { display: grid; gap: 12px; }
+.compact-editor-form .item-detail-form { display: grid; gap: 9px; }
 .compact-editor-form .item-detail-section {
   margin: 0;
   padding: 0;
@@ -467,7 +481,7 @@ button.market-source-chip { cursor: pointer; }
   background: transparent;
 }
 .compact-editor-form .item-detail-section:first-child { padding-top: 0; }
-.compact-editor-form .item-detail-section-title { margin-bottom: 10px; }
+.compact-editor-form .item-detail-section-title { margin-bottom: 7px; }
 .compact-editor-selected-images { padding-top: 0; border-top: 0; }
 .product-image-picker--selected .product-image-picker-grid { display: flex; gap: 12px; overflow-x: auto; padding: 2px 2px 6px; }
 .product-image-picker--selected .product-image-picker-thumb { flex: 0 0 104px; width: 104px; height: 104px; }
@@ -504,9 +518,9 @@ button.market-source-chip { cursor: pointer; }
   border-top: 1px solid var(--border);
   border-radius: 0;
 }
-.compact-editor-form .editor-section > summary { padding: 12px 0; }
-.compact-editor-form .editor-section[open] > summary { margin-bottom: 8px; }
-.compact-editor-form .item-detail-form-column { gap: 12px; }
+.compact-editor-form .editor-section > summary { padding: 9px 0; }
+.compact-editor-form .editor-section[open] > summary { margin-bottom: 6px; }
+.compact-editor-form .item-detail-form-column { gap: 9px; }
 .compact-item-editor .btn-danger-ghost { display: inline-flex; align-items: center; gap: 6px; }
 .review-quick-fields { display: grid; grid-template-columns: 1fr 1fr 90px; gap: 10px; margin-top: 12px; }
 .review-progress { width: 100%; height: 8px; margin-bottom: 12px; accent-color: var(--gold); }

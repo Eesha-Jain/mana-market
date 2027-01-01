@@ -45,8 +45,8 @@ export const EBAY_SCOPES = [
  */
 export const EBAY_PUBLIC_SCOPE = 'https://api.ebay.com/oauth/api_scope';
 
-/** eBay category for Magic: The Gathering sealed product ("CCG Sealed Packs"). */
-export const EBAY_MTG_CATEGORY_ID = '2552';
+/** Parent category for collectible card games, including packs, boxes, and kits. */
+export const EBAY_MTG_CATEGORY_ID = '2536';
 
 export function getEbayAuthBaseUrl(env: EbayEnvironment = getEbayEnvironment()): string {
   return env === 'production'

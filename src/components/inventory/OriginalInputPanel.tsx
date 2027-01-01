@@ -64,34 +64,54 @@ function OriginalInputDetails({
           </>
         ) : (
           <>
-            <span className="item-detail-section-title">Original input</span>
+            <span className="item-detail-section-title">Original text</span>
             <span className="badge badge--gray">{SOURCE_LABELS[source]}</span>
           </>
         )}
     </>
   );
-  const body = (
+  const body = expanded ? (
+      <div className="original-input-body original-input-body--compact">
+        {warning && <p className="original-input-warning">{warning}</p>}
+        <pre className="original-input-raw">{trimmedRaw || query || 'No source text saved'}</pre>
+        {trimmedRaw && query && query !== trimmedRaw && (
+          <p className="original-input-meta"><strong>Search:</strong> {query}</p>
+        )}
+        {(upc?.trim() || sku?.trim() || trimmedNotes) && (
+          <p className="original-input-meta">
+            {[
+              upc?.trim() ? `UPC ${upc.trim()}` : '',
+              sku?.trim() ? `SKU ${sku.trim()}` : '',
+              trimmedNotes ? `Note: ${trimmedNotes}` : '',
+            ].filter(Boolean).join(' · ')}
+          </p>
+        )}
+      </div>
+  ) : (
       <div className="original-input-body">
         {warning && <p className="original-input-warning">{warning}</p>}
 
         <div>
-          <p className="original-input-label">
-            {trimmedRaw ? RAW_TEXT_LABELS[source] : 'Search text'}
-          </p>
-          <pre className="original-input-raw">{trimmedRaw || query}</pre>
-          {!trimmedRaw && (
-            <p className="text-muted-sm">
-              The exact text is not recorded for items added before this was tracked — this is the
-              search text saved at the time.
-            </p>
+          {trimmedRaw ? (
+            <>
+              <p className="original-input-label">{RAW_TEXT_LABELS[source]}</p>
+              <pre className="original-input-raw">{trimmedRaw}</pre>
+            </>
+          ) : (
+            <>
+              <p className="original-input-label">Search query</p>
+              <pre className="original-input-raw">{query}</pre>
+              <p className="text-muted-sm">
+                Original text is unavailable for this older item; this is the saved search query.
+              </p>
+            </>
           )}
         </div>
 
         <div>
-          <p className="original-input-label">How we read it</p>
+          <p className="original-input-label">Search details</p>
           <dl className="detail-dl">
-            <dt>Search query</dt>
-            <dd>{query || '—'}</dd>
+            {trimmedRaw && <><dt>Search query</dt><dd>{query || '—'}</dd></>}
             <dt>UPC</dt>
             <dd>{upc?.trim() || '—'}</dd>
             <dt>SKU</dt>
@@ -106,7 +126,7 @@ function OriginalInputDetails({
         </div>
 
         <div>
-          <p className="original-input-label">Prefilled from match</p>
+          <p className="original-input-label">Product match</p>
           {trimmedMatch ? (
             <dl className="detail-dl">
               <dt>Matched title</dt>

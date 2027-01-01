@@ -11,6 +11,29 @@ import {
 import { formatPrice } from '@/utils/productApi';
 import { EbayComparisons } from './EbayComparisons';
 
+function MarketplaceListingLinks({ product }: { product: Product | null | undefined }) {
+  if (!product) return null;
+  const title = product.title.trim();
+  if (!title) return null;
+
+  const amazonUrl = product.amazonSearchUrl || (product.asin
+    ? `https://www.amazon.com/dp/${encodeURIComponent(product.asin)}`
+    : `https://www.amazon.com/s?k=${encodeURIComponent(title)}`);
+  const amazonPrice = getMarketPriceOptions(product).find(option => option.source === 'amazon_retail')?.price;
+  const ebayUrl = `https://www.ebay.com/sch/i.html?_nkw=${encodeURIComponent(title)}&_sacat=2536&LH_BIN=1&LH_ItemCondition=1000`;
+
+  return (
+    <div className="marketplace-listing-links" aria-label="Marketplace listings">
+      <a href={amazonUrl} target="_blank" rel="noopener noreferrer">
+        {amazonPrice != null
+          ? `Amazon · ${formatPrice(amazonPrice)} ↗`
+          : product.asin ? 'Open Amazon product ↗' : 'Search Amazon ↗'}
+      </a>
+      <a href={ebayUrl} target="_blank" rel="noopener noreferrer">Search eBay ↗</a>
+    </div>
+  );
+}
+
 export function ListingPriceComparison({
   product,
   price,
@@ -33,6 +56,7 @@ export function ListingPriceComparison({
   const options = getMarketPriceOptions(product).filter(option => Number.isFinite(option.price) && option.price > 0);
   if (!options.length) return <div className={compact ? 'listing-price-comparison--compact' : undefined}>
     <p className="text-muted-sm">No market price available yet.</p>
+    <MarketplaceListingLinks product={product} />
     {showEbayListings && product?.title && <EbayComparisons key={product.title} title={product.title} />}
   </div>;
   const first = options.find(option => option.price === marketPrice) ?? options[0]!;
@@ -42,6 +66,7 @@ export function ListingPriceComparison({
   if (compact) {
     return (
       <section className="listing-price-comparison listing-price-comparison--compact" aria-label="Existing market prices">
+        <MarketplaceListingLinks product={product} />
         <div className="market-source-compact-list">
           {options.map(option => {
             const id = getMarketPriceOptionId(option);
@@ -70,6 +95,7 @@ export function ListingPriceComparison({
         <div><span>{optionDisplayLabel(first)}</span><strong>{formatPrice(first.price)}</strong></div>
         {difference != null && <div><span>Difference</span><strong>{difference === 0 ? 'Same price' : formatPrice(Math.abs(difference)) + (difference > 0 ? ' above' : ' below')}</strong></div>}
       </div>
+      <MarketplaceListingLinks product={product} />
       <div className="market-source-chips" aria-label="Available market prices">
         {options.map(option => {
           const id = getMarketPriceOptionId(option);

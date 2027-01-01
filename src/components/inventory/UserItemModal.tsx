@@ -692,14 +692,13 @@ export function UserItemModal({
       beforeForm={
         <>
           <OriginalInputPanel item={item} defaultOpen expanded />
-          <h3 className="item-detail-section-title compact-editor-existing-title">Existing</h3>
+          <h3 className="item-detail-section-title compact-editor-existing-title">Market prices &amp; listings</h3>
           <ListingPriceComparison
             product={product}
             price={finalPrice}
             marketPrice={marketPrice}
             selectedSource={selectedMarketPriceSource}
             compact
-            showEbayListings={false}
             onSelectMarketSource={readOnly ? undefined : source => {
               setSelectedMarketPriceSource(source);
               setMarketPricePreference('show_all');
@@ -710,6 +709,7 @@ export function UserItemModal({
       afterForm={<TagPicker userItemId={item.id} readOnly={readOnly} />}
       compactAfterForm={
         <section className="compact-editor-selected-images" aria-label="Selected images">
+          <h3 className="item-detail-section-title">Listing images</h3>
           <ProductImagePicker
             variant="selected"
             candidates={imageCandidates}

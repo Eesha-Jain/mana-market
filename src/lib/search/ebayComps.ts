@@ -92,10 +92,9 @@ export interface EbayProductCandidate {
 
 async function searchEbayListings(query: string, limit: number, forceRefresh?: boolean, gtin?: string): Promise<BrowseItemSummary[]> {
   const token = await getEbayApplicationToken();
-  if (!token) return [];
+  if (!token) throw new Error('eBay credentials are missing');
   const params = buildEbayBrowseSearchParams({
     query,
-    categoryId: EBAY_MTG_CATEGORY_ID,
     limit,
     gtin,
   });
@@ -111,17 +110,22 @@ async function searchEbayListings(query: string, limit: number, forceRefresh?: b
         signal: AbortSignal.timeout(8_000),
       },
     );
-    if (!response.ok) return [];
+    if (!response.ok) {
+      const details = await response.text();
+      throw new Error(`eBay Browse request failed (${response.status}): ${details.slice(0, 500)}`);
+    }
     const body = (await response.json()) as BrowseSearchResponse;
     return body.itemSummaries ?? [];
-  } catch {
-    return [];
+  } catch (error) {
+    if (error instanceof Error) throw error;
+    throw new Error('eBay Browse request failed');
   }
 }
 
 export interface EbaySearchData {
   comps: EbayComps | null;
   candidates: EbayProductCandidate[];
+  debug?: { rawCount: number; comparableCount: number };
 }
 
 /** Fetch eBay once, then derive both listing candidates and price comps. */
@@ -133,11 +137,18 @@ export async function searchEbayProductData(
   if (!trimmed) return { comps: null, candidates: [] };
   const limit = options.limit ?? 50;
   const expectedQuantity = options.expectedQuantity ?? null;
-  const rank = (summaries: BrowseItemSummary[]) => filterComparableEbayListings(rankCandidates(
+  let rawCount = 0;
+  let comparableCount = 0;
+  const rank = (summaries: BrowseItemSummary[]) => {
+    rawCount += summaries.length;
+    const ranked = rankCandidates(
       summaries.filter(item => item.title && matchesQuantity(item.title, expectedQuantity)),
       trimmed,
       item => item.title ?? '',
-    ));
+    );
+    comparableCount += ranked.filter(item => item.match.score >= 0.4 && item.match.typeConflict === 'none' && !item.match.quantityConflict).length;
+    return filterComparableEbayListings(ranked);
+  };
   let ranked = rank(await searchEbayListings(trimmed, limit, options.forceRefresh, options.gtin));
   // Some GTIN indexes are sparse. Keep the exact-identifier pass first, then
   // retry the product title when it yields no credible listing.
@@ -159,6 +170,7 @@ export async function searchEbayProductData(
   );
   return {
     candidates,
+    debug: { rawCount, comparableCount },
     comps: priceSummary
       ? {
           price: priceSummary.price,

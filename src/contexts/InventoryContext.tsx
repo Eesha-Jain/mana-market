@@ -98,13 +98,16 @@ export function InventoryProvider({ children }: { children: ReactNode }) {
   const { settings } = useUserSettings();
   const toast = useToast();
   const [items, setItems] = useState<UserItemWithCatalog[]>([]);
-  const [isLoading, setIsLoading] = useState(false);
+  const [isLoading, setIsLoading] = useState(true);
   const itemsRef = useRef(items);
   itemsRef.current = items;
   const syncTimersRef = useRef<Map<string, ReturnType<typeof setTimeout>>>(new Map());
   // Keep the first inventory snapshot for this signed-in user for the lifetime
   // of the app shell. Route changes must not trigger another full DB read.
   const loadedUserIdRef = useRef<string | null>(null);
+  // Prevent automatic retry loops after an initial failure. A manual refresh
+  // still retries, and only successful full loads populate loadedUserIdRef.
+  const attemptedUserIdRef = useRef<string | null>(null);
 
   const dispatchItems = useCallback((action: Action) => {
     setItems(prev => {
@@ -127,6 +130,7 @@ export function InventoryProvider({ children }: { children: ReactNode }) {
           dispatchItems({ type: 'SET_ITEMS', items: [...other, ...loaded] });
         } else {
           dispatchItems({ type: 'SET_ITEMS', items: loaded });
+          loadedUserIdRef.current = user.id;
         }
       } catch (err) {
         toast.error(formatSchemaOrDbError(err, 'Failed to load inventory.'));
@@ -140,12 +144,13 @@ export function InventoryProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     if (!user) {
       loadedUserIdRef.current = null;
+      attemptedUserIdRef.current = null;
       dispatchItems({ type: 'CLEAR_ITEMS' });
       setIsLoading(false);
       return;
     }
-    if (loadedUserIdRef.current === user.id) return;
-    loadedUserIdRef.current = user.id;
+    if (loadedUserIdRef.current === user.id || attemptedUserIdRef.current === user.id) return;
+    attemptedUserIdRef.current = user.id;
     void refreshItems();
     // Intentionally keyed on user id so a new object identity for the same user
     // does not refetch the whole inventory.
