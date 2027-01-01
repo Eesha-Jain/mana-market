@@ -18,6 +18,8 @@ export function ListingPriceComparison({
   onUsePrice,
   selectedSource,
   onSelectMarketSource,
+  compact = false,
+  showEbayListings = true,
 }: {
   product: Product | null | undefined;
   price: number | null;
@@ -25,15 +27,41 @@ export function ListingPriceComparison({
   onUsePrice?: (price: number) => void;
   selectedSource?: string;
   onSelectMarketSource?: (source: string) => void;
+  compact?: boolean;
+  showEbayListings?: boolean;
 }) {
   const options = getMarketPriceOptions(product).filter(option => Number.isFinite(option.price) && option.price > 0);
-  if (!options.length) return <div>
+  if (!options.length) return <div className={compact ? 'listing-price-comparison--compact' : undefined}>
     <p className="text-muted-sm">No market price available yet.</p>
-    {product?.title && <EbayComparisons key={product.title} title={product.title} />}
+    {showEbayListings && product?.title && <EbayComparisons key={product.title} title={product.title} />}
   </div>;
   const first = options.find(option => option.price === marketPrice) ?? options[0]!;
   const activeSource = selectedSource ?? getMarketPriceOptionId(first);
   const difference = price != null && price > 0 ? Math.round((price - first.price) * 100) / 100 : null;
+
+  if (compact) {
+    return (
+      <section className="listing-price-comparison listing-price-comparison--compact" aria-label="Existing market prices">
+        <div className="market-source-compact-list">
+          {options.map(option => {
+            const id = getMarketPriceOptionId(option);
+            const selected = id === activeSource;
+            const url = getMarketPriceSourceUrl(product, id);
+            const content = <><span>{optionDisplayLabel(option)}</span><strong>{formatPrice(option.price)}</strong></>;
+            return (
+              <div className={`market-source-compact-row${selected ? ' is-selected' : ''}`} key={id}>
+                {onSelectMarketSource ? (
+                  <button type="button" className="market-source-compact-select" aria-pressed={selected} onClick={() => onSelectMarketSource(id)}>{content}</button>
+                ) : <div className="market-source-compact-select">{content}</div>}
+                {url && <a href={url} target="_blank" rel="noopener noreferrer" aria-label={`View ${optionDisplayLabel(option)} source`}>↗</a>}
+              </div>
+            );
+          })}
+        </div>
+        {showEbayListings && product?.title && <EbayComparisons key={product.title} title={product.title} />}
+      </section>
+    );
+  }
 
   return (
     <section className="listing-price-comparison" aria-label="Market price comparison">

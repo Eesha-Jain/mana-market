@@ -164,12 +164,9 @@ export function ProductReviewFlow({
             setShowDisambiguation(false);
           }}
           onClose={() => {
-            if (needsProductDisambiguation(activeData)) {
-              // Closing while a match is required exits the batch (or cancels single).
-              onClose();
-              return;
-            }
-            setShowDisambiguation(false);
+            // The picker is stacked over the review form. Dismissing it should
+            // close the whole review flow, rather than reveal a second modal.
+            onClose();
           }}
         />
       </>

@@ -33,7 +33,6 @@ import { InventoryItemsView } from '@/components/inventory/InventoryItemsView';
 import { LookupProgressPanel } from '@/components/inventory/LookupProgressPanel';
 import { ManageFilters } from '@/components/inventory/ManageFilters';
 import { ManageLookupToolbar } from '@/components/inventory/ManageLookupToolbar';
-import { DraftReviewQueue } from '@/components/inventory/DraftReviewQueue';
 import type { InventorySortDir, InventorySortField } from '@/components/inventory/InventoryTable';
 import type { TagFilterValue } from '@/components/inventory/TagFilter';
 import { BulkTagSelect } from '@/components/inventory/BulkTagSelect';
@@ -192,7 +191,6 @@ function ManagePageInner() {
   const [tagFilter, setTagFilter] = useState<TagFilterValue>('all');
   const [page, setPage] = useState(1);
   const [selectedItem, setSelectedItem] = useState<UserItemWithCatalog | null>(null);
-  const [draftReviewMode, setDraftReviewMode] = useState(false);
   const [exportOpen, setExportOpen] = useState(false);
   const [busy, setBusy] = useState(false);
   const [selectedPlatforms, setSelectedPlatforms] = useState<MarketplacePlatform[]>([
@@ -863,7 +861,7 @@ function ManagePageInner() {
         </div>
       )}
 
-      {!isLoading && activeTab === 'draft' && tabItems.length === 0 && !draftReviewMode && (
+      {!isLoading && activeTab === 'draft' && tabItems.length === 0 && (
         <div className="empty-state organic-panel">
           <span className="empty-state-icon" aria-hidden="true">
             <FilePen size={28} strokeWidth={1.75} />
@@ -923,7 +921,7 @@ function ManagePageInner() {
         </div>
       )}
 
-      {showSearchEmpty && !(activeTab === 'draft' && draftReviewMode) && (
+      {showSearchEmpty && (
         <div className="empty-state organic-panel">
           <span className="empty-state-icon" aria-hidden="true">
             <Inbox size={28} strokeWidth={1.75} />
@@ -957,11 +955,6 @@ function ManagePageInner() {
               <p className="text-muted-sm">{statusCountLabel}</p>
             </div>
             <div className="manage-workspace-actions">
-              {activeTab === 'draft' && !selectedTabItems.length && (
-                <button type="button" className="btn-primary" onClick={() => setDraftReviewMode(value => !value)}>
-                  {draftReviewMode ? 'Exit review' : `Review next${filteredItems.length ? ` · ${filteredItems.length}` : ''}`}
-                </button>
-              )}
               {activeTab === 'reviewed' && (
                 <button type="button" className="btn-primary" onClick={handleQueueReviewedForExport}>
                   {selectedTabItems.length
@@ -1085,27 +1078,7 @@ function ManagePageInner() {
         </section>
       )}
 
-      {activeTab === 'draft' && draftReviewMode && !isLoading && (
-        <DraftReviewQueue
-          key={JSON.stringify([searchQuery, tagFilter, needsAttentionOnly])}
-          scope={JSON.stringify([searchQuery, tagFilter, needsAttentionOnly])}
-          onExit={() => setDraftReviewMode(false)}
-          items={filteredItems}
-          onEdit={handleOpenItem}
-          onAccept={async (item, updates) => {
-            await applyReviewToItem(item.id, { ...updates, workflowStatus: WORKFLOW_STATUS.Reviewed });
-          }}
-          onSaveDraft={(item, updates) => applyReviewToItem(item.id, { ...updates, workflowStatus: WORKFLOW_STATUS.Draft })}
-          onUndoAccept={async item => {
-            await applyReviewToItem(item.id, {
-              price: item.price, condition: item.condition, quantity: item.quantity,
-              pricingMode: item.pricingMode, workflowStatus: WORKFLOW_STATUS.Draft,
-            });
-          }}
-        />
-      )}
-
-      {showList && !(activeTab === 'draft' && draftReviewMode) && (
+      {showList && (
         <>
           <InventoryItemsView
             items={pageItems}

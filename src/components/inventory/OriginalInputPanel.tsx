@@ -34,6 +34,7 @@ interface OriginalInputDetailsProps {
   /** Shown at the top when the match needs a closer look. */
   warning?: string;
   compactTrigger?: boolean;
+  expanded?: boolean;
 }
 
 function OriginalInputDetails({
@@ -48,18 +49,14 @@ function OriginalInputDetails({
   defaultOpen = false,
   warning,
   compactTrigger = false,
+  expanded = false,
 }: OriginalInputDetailsProps) {
   const trimmedRaw = rawText?.trim();
   const trimmedNotes = notes?.trim();
   const trimmedMatch = matchedTitle?.trim();
 
-  return (
-    <details className="original-input-panel" open={defaultOpen}>
-      <summary
-        className={`original-input-summary${compactTrigger ? ' original-input-summary--icon' : ''}`}
-        aria-label={compactTrigger ? `View ${source === 'csv' ? 'original spreadsheet row' : source === 'photo' ? 'original scanned text' : 'original entry'}` : undefined}
-        title={compactTrigger ? `View ${source === 'csv' ? 'original spreadsheet row' : source === 'photo' ? 'original scanned text' : 'original entry'}` : undefined}
-      >
+  const summary = (
+    <>
         {compactTrigger ? (
           <>
             {source === 'csv' ? <FileSpreadsheet size={18} aria-hidden="true" /> : source === 'photo' ? <ScanText size={18} aria-hidden="true" /> : <FileText size={18} aria-hidden="true" />}
@@ -71,8 +68,9 @@ function OriginalInputDetails({
             <span className="badge badge--gray">{SOURCE_LABELS[source]}</span>
           </>
         )}
-      </summary>
-
+    </>
+  );
+  const body = (
       <div className="original-input-body">
         {warning && <p className="original-input-warning">{warning}</p>}
 
@@ -127,6 +125,23 @@ function OriginalInputDetails({
           )}
         </div>
       </div>
+  );
+
+  if (expanded) {
+    return <section className="original-input-panel original-input-panel--expanded">
+      <div className="original-input-summary">{summary}</div>
+      {body}
+    </section>;
+  }
+
+  return (
+    <details className="original-input-panel" open={defaultOpen}>
+      <summary
+        className={`original-input-summary${compactTrigger ? ' original-input-summary--icon' : ''}`}
+        aria-label={compactTrigger ? `View ${source === 'csv' ? 'original spreadsheet row' : source === 'photo' ? 'original scanned text' : 'original entry'}` : undefined}
+        title={compactTrigger ? `View ${source === 'csv' ? 'original spreadsheet row' : source === 'photo' ? 'original scanned text' : 'original entry'}` : undefined}
+      >{summary}</summary>
+      {body}
     </details>
   );
 }
@@ -136,11 +151,13 @@ export function OriginalInputPanel({
   defaultOpen = false,
   warning,
   compactTrigger,
+  expanded,
 }: {
   item: UserItemWithCatalog;
   defaultOpen?: boolean;
   warning?: string;
   compactTrigger?: boolean;
+  expanded?: boolean;
 }) {
   return (
     <OriginalInputDetails
@@ -155,6 +172,7 @@ export function OriginalInputPanel({
       defaultOpen={defaultOpen}
       warning={warning}
       compactTrigger={compactTrigger}
+      expanded={expanded}
     />
   );
 }

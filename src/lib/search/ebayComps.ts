@@ -6,6 +6,9 @@ import {
 } from '@/lib/marketplaces/ebay/config';
 import { getEbayApplicationToken } from '@/lib/marketplaces/ebay/oauth';
 import { summarizePrices } from './priceStats';
+import { rankCandidates } from './matchScore';
+import { buildEbayBrowseSearchParams } from './ebayBrowseQuery';
+import { filterComparableEbayListings } from './ebayListingMatch';
 import { describePackQuantity, packQuantityFromTitle } from '@/utils/productType';
 
 /**
@@ -76,6 +79,8 @@ export interface EbayCompsOptions {
   expectedQuantity?: number | null;
   forceRefresh?: boolean;
   limit?: number;
+  /** Prefer exact product lookup when a UPC/GTIN is available. */
+  gtin?: string;
 }
 
 export interface EbayProductCandidate {
@@ -85,14 +90,14 @@ export interface EbayProductCandidate {
   price: number | null;
 }
 
-async function searchEbayListings(query: string, limit: number, forceRefresh?: boolean): Promise<BrowseItemSummary[]> {
+async function searchEbayListings(query: string, limit: number, forceRefresh?: boolean, gtin?: string): Promise<BrowseItemSummary[]> {
   const token = await getEbayApplicationToken();
   if (!token) return [];
-  const params = new URLSearchParams({
-    q: query,
-    category_ids: EBAY_MTG_CATEGORY_ID,
-    filter: 'conditions:{NEW},buyingOptions:{FIXED_PRICE}',
-    limit: String(limit),
+  const params = buildEbayBrowseSearchParams({
+    query,
+    categoryId: EBAY_MTG_CATEGORY_ID,
+    limit,
+    gtin,
   });
   try {
     const response = await fetch(
@@ -126,11 +131,21 @@ export async function searchEbayProductData(
 ): Promise<EbaySearchData> {
   const trimmed = query.trim();
   if (!trimmed) return { comps: null, candidates: [] };
-  const summaries = await searchEbayListings(trimmed, options.limit ?? 50, options.forceRefresh);
+  const limit = options.limit ?? 50;
   const expectedQuantity = options.expectedQuantity ?? null;
-  const comparable = summaries.filter(item => item.title && matchesQuantity(item.title, expectedQuantity));
+  const rank = (summaries: BrowseItemSummary[]) => filterComparableEbayListings(rankCandidates(
+      summaries.filter(item => item.title && matchesQuantity(item.title, expectedQuantity)),
+      trimmed,
+      item => item.title ?? '',
+    ));
+  let ranked = rank(await searchEbayListings(trimmed, limit, options.forceRefresh, options.gtin));
+  // Some GTIN indexes are sparse. Keep the exact-identifier pass first, then
+  // retry the product title when it yields no credible listing.
+  if (!ranked.length && options.gtin) {
+    ranked = rank(await searchEbayListings(trimmed, limit, options.forceRefresh));
+  }
+  const comparable = ranked;
   const candidates = comparable
-    .filter(item => item.title && matchesQuantity(item.title, expectedQuantity))
     .slice(0, 10)
     .map(item => ({
       title: item.title!.trim(),

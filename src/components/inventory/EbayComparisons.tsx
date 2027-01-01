@@ -33,12 +33,14 @@ export function EbayComparisons({ title }: { title: string }) {
       setError(err instanceof Error ? err.message : 'Could not load comparisons.');
     } finally { setBusy(false); }
   };
-  return <details className="editor-section">
-    <summary>Compare active eBay listings</summary>
+  return <section className="ebay-comparisons">
+    <div className="ebay-comparisons-header">
+      <strong>eBay listings</strong>
+      <button type="button" className="btn-secondary btn-sm" disabled={busy} onClick={() => void load()}>
+        {busy ? 'Loading…' : results ? 'Refresh' : 'Load'}
+      </button>
+    </div>
     <p className="text-muted-sm">These are asking prices for new items. Check the product and pack size before using them.</p>
-    <button type="button" className="btn-secondary btn-sm" disabled={busy} onClick={() => void load()}>
-      {busy ? 'Loading…' : results ? 'Reload listings' : 'Load listings'}
-    </button>
     {error && <p role="alert">{error}</p>}
     {results && (results.length ? <ul className="comparison-sources">
       {results.map((result, index) => <li key={result.url ?? index}>
@@ -49,5 +51,5 @@ export function EbayComparisons({ title }: { title: string }) {
         {result.url && <a href={result.url} target="_blank" rel="noopener noreferrer">View listing ↗</a>}
       </li>)}
     </ul> : <p className="text-muted-sm">No comparisons are available right now.</p>)}
-  </details>;
+  </section>;
 }

@@ -1,6 +1,7 @@
 import 'server-only';
 
 import { serverEnv } from '@/lib/env/server';
+import { amazonProductPageUrl, isValidAmazonAsin } from './amazonProductUrl';
 
 export interface AmazonProductData {
   asin: string | null;
@@ -160,8 +161,6 @@ function extractPrice(product: RainforestProduct): number | null {
   );
 }
 
-const ASIN_RE = /^B0[A-Z0-9]{8}$/i;
-
 /**
  * Search snippets often show a different price than the product page.
  * When we have an ASIN, re-fetch type=product so retailPrice matches the /dp/ link.
@@ -171,9 +170,10 @@ export async function hydrateFromProductPage(
   options: AmazonLookupOptions = {},
 ): Promise<AmazonProductData> {
   const asin = data.asin?.trim();
-  if (!asin || !ASIN_RE.test(asin)) return data;
+  if (!asin || !isValidAmazonAsin(asin)) return data;
 
-  const byAsin = await fetchRainforest(asin.toUpperCase(), 'product', options);
+  const normalizedAsin = asin.toUpperCase();
+  const byAsin = await fetchRainforest(normalizedAsin, 'product', options);
   if (!byAsin?.product?.title) return data;
 
   const mapped = mapProduct(byAsin.product);
@@ -199,12 +199,6 @@ function mapProduct(product: RainforestProduct): AmazonProductData {
   };
 }
 
-function amazonProductPageUrl(asin: string | null | undefined, fallbackLink?: string | null): string | undefined {
-  const id = asin?.trim();
-  if (id) return `https://www.amazon.com/dp/${id}`;
-  return fallbackLink?.trim() || undefined;
-}
-
 /** Look up a product on Amazon by ASIN or search term. */
 export async function lookupAmazon(
   query: string,
@@ -214,7 +208,7 @@ export async function lookupAmazon(
   const trimmed = (asin || query).trim();
   if (!trimmed) return null;
 
-  if (ASIN_RE.test(trimmed)) {
+  if (isValidAmazonAsin(trimmed)) {
     const byAsin = await fetchRainforest(trimmed.toUpperCase(), 'product', options);
     if (byAsin?.product?.title) {
       const mapped = mapProduct(byAsin.product);

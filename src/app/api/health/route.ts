@@ -1,7 +1,7 @@
 import { publicEnv } from '@/lib/env/public';
 import { serverEnv } from '@/lib/env/server';
 import { isGeminiConfigured } from '@/lib/ocr/gemini';
-import { isEbayConfigured } from '@/lib/marketplaces/ebay/config';
+import { isEbayBrowseConfigured, isEbayConfigured } from '@/lib/marketplaces/ebay/config';
 import {
   getEbayDeletionEndpointUrl,
   isEbayDeletionEndpointConfigured,
@@ -12,6 +12,7 @@ export async function GET() {
   return Response.json({
     ok: true,
     ebayConfigured: isEbayConfigured(),
+    ebayBrowseConfigured: isEbayBrowseConfigured(),
     ebayEnv: serverEnv('EBAY_ENV') || 'sandbox',
     ebayDeletionEndpointConfigured: isEbayDeletionEndpointConfigured(),
     ebayDeletionEndpointUrl: getEbayDeletionEndpointUrl(),

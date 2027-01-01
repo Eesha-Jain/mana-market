@@ -93,6 +93,8 @@ interface EbayCompsContext {
 
 function buildMarketPriceOptions(
   amazonPrice: number | null,
+  amazonUrl: string | null,
+  amazonAsin: string | null,
   upcData: UpcData | null,
   ebay: EbayCompsContext | null = null,
 ): MarketPriceOption[] {
@@ -119,6 +121,7 @@ function buildMarketPriceOptions(
       source: 'amazon_retail',
       price: amazonPrice,
       label: 'Amazon',
+      url: resolveAmazonUrl(amazonAsin, amazonUrl, ''),
     });
   }
 
@@ -212,6 +215,8 @@ function buildProduct(input: BuildProductInput): Product {
   const imageUrls = mergeImageUrls(input.imageUrls, input.upcData?.imageUrls);
   const options = buildMarketPriceOptions(
     input.amazonPrice ?? null,
+    input.amazonUrl ?? null,
+    input.asin ?? null,
     input.upcData ?? null,
     input.ebay ?? null,
   );
@@ -406,6 +411,7 @@ export async function searchItem(
       ? timed('ebaySearch', () => searchEbayProductData(title || skuTerm, {
           expectedQuantity: packQuantityFromTitle(preliminaryQuery),
           forceRefresh: options.forceRefresh,
+          gtin: upc,
         }))
       : Promise.resolve({ comps: null, candidates: [] }),
   ]);
@@ -419,7 +425,7 @@ export async function searchItem(
   const ebayData = initialEbayData.comps || initialEbayData.candidates.length
     ? initialEbayData
     : upcTitle
-      ? await timed('ebaySearch', () => searchEbayProductData(upcTitle, { expectedQuantity, forceRefresh: options.forceRefresh }))
+      ? await timed('ebaySearch', () => searchEbayProductData(upcTitle, { expectedQuantity, forceRefresh: options.forceRefresh, gtin: upc }))
       : initialEbayData;
   const initialEbay = ebayData.comps;
   const ebayListings = ebayData.candidates;

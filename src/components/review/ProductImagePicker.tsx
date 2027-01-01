@@ -27,6 +27,7 @@ interface ProductImagePickerProps {
   alt?: string;
   emptyMessage?: string;
   readOnly?: boolean;
+  variant?: 'default' | 'alternatives' | 'selected';
 }
 
 function dedupeCandidates(candidates: ImageCandidate[]): ImageCandidate[] {
@@ -100,6 +101,7 @@ export function ProductImagePicker({
   alt = 'Product',
   emptyMessage = 'No image found online — upload your own',
   readOnly = false,
+  variant = 'default',
 }: ProductImagePickerProps) {
   const fileInputRef = useRef<HTMLInputElement>(null);
   const toast = useToast();
@@ -111,6 +113,25 @@ export function ProductImagePicker({
   const selectedIndex = new Map(selectedUrls.map((url, index) => [url, index]));
   const selectedCount = selectedUrls.length;
   const heroUrl = selectedCount > 0 ? selectedUrls[Math.min(slideIndex, selectedCount - 1)] : null;
+
+  if (variant === 'selected') {
+    return (
+      <section className="product-image-picker product-image-picker--selected" aria-label="Selected listing images">
+        <div className="product-image-picker-grid">
+          {selectedUrls.map((url, index) => (
+            <div className="product-image-picker-thumb product-image-picker-thumb--active" key={url}>
+              <button type="button" className="product-image-picker-thumb-preview" onClick={() => setSlideIndex(index)} aria-label={`Selected listing image ${index + 1}`}>
+                <img src={url} alt="" />
+                <span className="product-image-picker-thumb-order" aria-hidden="true">{index + 1}</span>
+              </button>
+              {!readOnly && <button type="button" className="product-image-picker-thumb-remove" onClick={() => toggleCandidate(url, url === selection.userImageUrl)} aria-label={`Remove image ${index + 1}`}>×</button>}
+            </div>
+          ))}
+          {selectedUrls.length === 0 && <span className="product-image-picker-selection-empty">No images selected</span>}
+        </div>
+      </section>
+    );
+  }
 
   useEffect(() => {
     if (selectedCount === 0) {
@@ -201,6 +222,36 @@ export function ProductImagePicker({
     if (selectedCount < 2) return;
     setSlideIndex(current => (current + 1) % selectedCount);
   };
+
+  if (variant === 'alternatives') {
+    const alternativeCandidates = allCandidates.filter(candidate => !selectedIndex.has(candidate.url));
+    return (
+      <section className="product-image-picker product-image-picker--alternatives" aria-label="Alternative images">
+        {alternativeCandidates.length > 0 ? (
+          <div className="product-image-picker-grid">
+            {alternativeCandidates.map(candidate => {
+              const isUser = candidate.source === 'user_upload' || candidate.source === 'user_photo';
+              return (
+                <div key={candidate.url} className="product-image-picker-thumb">
+                  <button type="button" className="product-image-picker-thumb-preview" onClick={() => handleThumbClick(candidate.url, isUser)} aria-label={`Add image from ${getImageSourceLabel(candidate.source)}`}>
+                    <img src={candidate.url} alt="" />
+                  </button>
+                </div>
+              );
+            })}
+          </div>
+        ) : <p className="product-image-picker-selection-empty">No alternative images found.</p>}
+        {!readOnly && (
+          <div className="product-image-picker-actions">
+            <input ref={fileInputRef} type="file" accept="image/*" multiple hidden onChange={handleUpload} />
+            <button type="button" className="btn-secondary btn-sm" disabled={uploading} onClick={() => fileInputRef.current?.click()}>
+              {uploading ? 'Uploading…' : 'Upload Images'}
+            </button>
+          </div>
+        )}
+      </section>
+    );
+  }
 
   return (
     <section className="product-image-picker" aria-label="Listing images">

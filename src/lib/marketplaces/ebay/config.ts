@@ -17,6 +17,11 @@ export function isEbayConfigured(): boolean {
   );
 }
 
+/** Public Browse API uses client credentials and does not need the OAuth RuName. */
+export function isEbayBrowseConfigured(): boolean {
+  return !!(serverEnv('EBAY_CLIENT_ID', 'EBAY_APP_ID') && serverEnv('EBAY_CLIENT_SECRET'));
+}
+
 export function getEbayClientId(): string {
   return serverEnv('EBAY_CLIENT_ID', 'EBAY_APP_ID');
 }

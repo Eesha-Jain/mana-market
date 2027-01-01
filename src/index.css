@@ -2913,6 +2913,36 @@ select.market-price-source-select option {
   line-height: 1.35;
 }
 
+.product-market-source-pills {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.product-market-source-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  padding: 4px 9px;
+  color: var(--text-muted);
+  background: var(--surface, transparent);
+  font-size: 0.75rem;
+  line-height: 1.25;
+  text-decoration: none;
+}
+
+.product-market-source-pill:hover,
+.product-market-source-pill.is-active {
+  color: var(--text);
+  border-color: var(--accent);
+}
+
+.product-market-source-pill strong {
+  color: var(--text);
+}
+
 .product-review-detected-banner {
   padding: 12px 14px;
   border-radius: var(--radius-md);

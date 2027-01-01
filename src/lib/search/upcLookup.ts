@@ -2,6 +2,7 @@ import 'server-only';
 
 import { serverEnv } from '@/lib/env/server';
 import { summarizePrices, type PriceSummary } from './priceStats';
+import { resolveRetailerOfferUrl, validHttpUrl } from './retailerUrl';
 
 interface UpcOffer {
   merchant?: string;
@@ -106,6 +107,7 @@ function normalizeStoreOffer(offer: UpcOffer, index: number): UpcStoreOffer | nu
   if (!merchant) return null;
 
   const domain = (offer.domain || merchant).trim().toLowerCase();
+  const link = validHttpUrl(offer.link);
   const updatedAt =
     offer.updated_t && Number.isFinite(offer.updated_t)
       ? new Date(offer.updated_t * 1000).toISOString()
@@ -117,7 +119,7 @@ function normalizeStoreOffer(offer: UpcOffer, index: number): UpcStoreOffer | nu
     domain,
     title: (offer.title || '').trim(),
     price,
-    link: offer.link?.trim() || undefined,
+    link,
     updatedAt,
     condition: offer.condition?.trim() || undefined,
     availability: offer.availability?.trim() || undefined,
@@ -201,7 +203,10 @@ async function lookupUPCUncached(upc: string, forceRefresh: boolean): Promise<Up
   const sellable = allOffers.filter(
     o => isNewCondition(o.condition) && isPurchasable(o.availability),
   );
-  const storeOffers = sellable.length ? sellable : allOffers;
+  const storeOffers = await Promise.all((sellable.length ? sellable : allOffers).map(async offer => ({
+    ...offer,
+    link: await resolveRetailerOfferUrl(offer.link),
+  })));
 
   const offerSummary = summarizePrices(storeOffers.map(o => o.price));
 

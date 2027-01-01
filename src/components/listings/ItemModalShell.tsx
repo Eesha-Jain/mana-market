@@ -19,7 +19,6 @@ import { formatPrice } from '@/utils/productApi';
 import { Trash2 } from 'lucide-react';
 import { ConditionQuantityFields } from './ConditionQuantityFields';
 import { ListingPricingFields } from './ListingPricingFields';
-import { MarketPriceSourceFields } from './MarketPriceSourceFields';
 
 export interface BatchProgress {
   current: number;
@@ -32,6 +31,10 @@ export interface ItemModalShellProps {
   modalClassName?: string;
   layout?: 'stacked' | 'split';
   compactEditor?: boolean;
+  imageVariant?: 'default' | 'alternatives' | 'selected';
+  showPriceSummary?: boolean;
+  hideSectionHeadings?: boolean;
+  showPricingFields?: boolean;
 
   title: ReactNode;
   subtitle?: ReactNode;
@@ -56,6 +59,7 @@ export interface ItemModalShellProps {
   mediaAside?: ReactNode;
   beforeForm?: ReactNode;
   afterForm?: ReactNode;
+  compactAfterForm?: ReactNode;
 
   formSectionTitle?: string;
   readOnly?: boolean;
@@ -109,8 +113,10 @@ export interface ItemModalShellProps {
   };
 
   onDelete?: () => void;
+  deleteLabel?: string;
 
   footerBefore?: ReactNode;
+  footerMiddle?: ReactNode;
   footerAfter?: ReactNode;
   secondaryLabel: string;
   onSecondary: () => void;
@@ -129,6 +135,10 @@ export function ItemModalShell({
   modalClassName = '',
   layout = 'split',
   compactEditor = false,
+  imageVariant = 'default',
+  showPriceSummary = true,
+  hideSectionHeadings = false,
+  showPricingFields = true,
   title,
   subtitle,
   headerExtra,
@@ -148,6 +158,7 @@ export function ItemModalShell({
   mediaAside,
   beforeForm,
   afterForm,
+  compactAfterForm,
   formSectionTitle = 'Listing',
   readOnly = false,
   titleValue,
@@ -171,7 +182,6 @@ export function ItemModalShell({
   onApplyConditionToRemaining,
   matchInsight,
   product,
-  marketPricePreference,
   selectedMarketPriceSource,
   onMarketPricePreferenceChange,
   onSelectedMarketPriceSourceChange,
@@ -186,7 +196,9 @@ export function ItemModalShell({
   matchStatusLabel,
   listedToggle,
   onDelete,
+  deleteLabel = 'Remove',
   footerBefore,
+  footerMiddle,
   footerAfter,
   secondaryLabel,
   onSecondary,
@@ -253,11 +265,11 @@ export function ItemModalShell({
   const formFields = (
     <div className="item-detail-form">
       <section className="item-detail-section" aria-labelledby="item-section-listing">
-        <h3 id="item-section-listing" className="item-detail-section-title">
+        {!hideSectionHeadings && <h3 id="item-section-listing" className="item-detail-section-title">
           {formSectionTitle}
-        </h3>
+        </h3>}
         <LabeledFieldWithCase
-          label="Listing title"
+          label={compactEditor ? 'Title' : 'Listing title'}
           required={titleRequired}
           placeholder={titlePlaceholder}
           value={titleValue}
@@ -280,9 +292,10 @@ export function ItemModalShell({
           onFormatted={onDescriptionFormatted}
           onFormatSelect={onDescriptionFormatSelect}
           hint={descriptionHint}
+          headerActions={compactEditor ? descriptionActions : undefined}
           readOnly={readOnly}
         />
-        {descriptionActions}
+        {!compactEditor && descriptionActions}
 
         {conditionQuantitySection ?? (
           onConditionChange &&
@@ -313,21 +326,15 @@ export function ItemModalShell({
           )}
       </section>
 
-      <section className="item-detail-section item-detail-section--match" aria-labelledby="item-section-match">
-        <h3 id="item-section-match" className="item-detail-section-title">
-          Match &amp; price
-        </h3>
+      {(showPricingFields || matchInsight) && <section className="item-detail-section item-detail-section--match" aria-labelledby="item-section-match">
+        {!hideSectionHeadings && <h3 id="item-section-match" className="item-detail-section-title">Match &amp; price</h3>}
         {matchInsight}
-        {!compactEditor && <MarketPriceSourceFields
-          product={product}
-          preference={marketPricePreference}
-          selectedSource={selectedMarketPriceSource}
-          onPreferenceChange={onMarketPricePreferenceChange}
-          onSelectedSourceChange={onSelectedMarketPriceSourceChange}
-          readOnly={readOnly}
-        />}
-        <ListingPricingFields
+        {showPricingFields && <ListingPricingFields
           marketPrice={marketPrice}
+          product={product}
+          selectedMarketPriceSource={selectedMarketPriceSource}
+          onMarketPriceSourceChange={source => onSelectedMarketPriceSourceChange(source)}
+          onMarketPricePreferenceChange={onMarketPricePreferenceChange}
           pricingMode={pricingMode}
           percentBelow={percentBelow}
           manualPrice={manualPrice}
@@ -336,8 +343,8 @@ export function ItemModalShell({
           onPercentBelowChange={onPercentBelowChange}
           onManualPriceChange={onManualPriceChange}
           readOnly={readOnly}
-        />
-      </section>
+        />}
+      </section>}
 
       {afterForm && compactEditor ? <section className="compact-editor-tags" aria-label="Tags">{afterForm}</section> : afterForm ? (
         <section className="item-detail-section" aria-labelledby="item-section-tags">
@@ -360,6 +367,7 @@ export function ItemModalShell({
         onChange={onImageChange}
         alt={imageAlt}
         readOnly={readOnly}
+        variant={imageVariant}
       />
       {mediaAside}
     </>
@@ -379,12 +387,16 @@ export function ItemModalShell({
       {compactEditor ? (
         <div className="compact-item-editor">
           <aside className="compact-editor-context">
+            {beforeForm}
             <section className="compact-editor-image-section" aria-label="Item photos">
+              <h3 className="item-detail-section-title">Alternative images</h3>
               <div className="compact-editor-images">{imageBlock}</div>
             </section>
-            {beforeForm}
           </aside>
-          <div className="compact-editor-form">{formFields}</div>
+          <div className="compact-editor-form">
+            {formFields}
+            {compactAfterForm}
+          </div>
         </div>
       ) : layout === 'split' ? (
         <div className="item-detail-layout">
@@ -416,7 +428,7 @@ export function ItemModalShell({
               disabled={primaryBusy}
             >
               <Trash2 size={16} aria-hidden="true" />
-              <span>Remove</span>
+              <span>{deleteLabel}</span>
             </button>
           )}
         </div>
@@ -432,6 +444,7 @@ export function ItemModalShell({
           <button type="button" className="btn-ghost" onClick={onSecondary} disabled={primaryBusy}>
             {secondaryLabel}
           </button>
+          {footerMiddle}
           {primaryLabel && onPrimary && (
             <button
               type="button"
@@ -450,7 +463,7 @@ export function ItemModalShell({
 
   const titleExtra = (
     <div className="item-modal-header-extra">
-      {priceSummary}
+      {showPriceSummary && priceSummary}
       {batchProgress && batchProgress.total > 1 ? (
         <>
           {headerExtra}

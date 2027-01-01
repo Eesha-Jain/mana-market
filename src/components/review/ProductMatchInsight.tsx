@@ -8,7 +8,14 @@ import {
   getMarketPriceSourceLabel,
   getProductMarketPrice,
 } from '@/utils/productApi';
-import { getAmazonProductUrl, getUpcCatalogUrl } from '@/utils/marketPrice';
+import {
+  getAmazonProductUrl,
+  getMarketPriceOptionId,
+  getMarketPriceOptions,
+  getMarketPriceSourceUrl,
+  getUpcCatalogUrl,
+  optionDisplayLabel,
+} from '@/utils/marketPrice';
 import { ProductExternalLinks } from './ProductExternalLinks';
 
 interface ProductMatchInsightProps {
@@ -73,6 +80,7 @@ export function ProductMatchInsight({
   const activeNote = product?.marketPriceOptions?.find(
     o => o.price === market && o.note,
   )?.note;
+  const priceOptions = getMarketPriceOptions(product);
 
   const showSearch = onRefresh && searchQuery !== undefined && onSearchQueryChange;
   const showHelper = !product || Boolean(staleWarning) || Boolean(pendingMessage);
@@ -204,7 +212,21 @@ export function ProductMatchInsight({
                 </strong>
               </div>
               {market != null && (
-                <span className="product-match-panel-source">{sourceLabel}</span>
+                <div className="product-market-source-pills" aria-label="Available market prices">
+                  {priceOptions.map(option => {
+                    const id = getMarketPriceOptionId(option);
+                    const url = getMarketPriceSourceUrl(product, id);
+                    const active = option.price === market && optionDisplayLabel(option) === sourceLabel;
+                    const content = <>{optionDisplayLabel(option)} <strong>{formatPrice(option.price)}</strong>{url && <span aria-hidden="true"> ↗</span>}</>;
+                    return url ? (
+                      <a key={id} className={`product-market-source-pill${active ? ' is-active' : ''}`} href={url} target="_blank" rel="noreferrer" title={`Open ${optionDisplayLabel(option)} listing`}>
+                        {content}
+                      </a>
+                    ) : (
+                      <span key={id} className={`product-market-source-pill${active ? ' is-active' : ''}`}>{content}</span>
+                    );
+                  })}
+                </div>
               )}
             </div>
 

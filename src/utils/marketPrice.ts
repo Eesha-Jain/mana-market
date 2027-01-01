@@ -55,9 +55,12 @@ export function getMarketPriceSourceUrl(
   const options = getMarketPriceOptions(product);
   const byId = options.find(o => getMarketPriceOptionId(o) === source);
   if (byId?.url) return byId.url;
+  // A retailer offer without its own URL must not be relabeled as a UPC page.
+  if (byId?.source === 'upc_store') return undefined;
 
   const bySource = options.find(o => o.source === source);
   if (bySource?.url) return bySource.url;
+  if (bySource?.source === 'upc_store') return undefined;
 
   if (source === 'amazon_retail' || byId?.source === 'amazon_retail') {
     return getAmazonProductUrl(product);

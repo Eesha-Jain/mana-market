@@ -1,7 +1,8 @@
 'use client';
 
-import type { PricingMode } from '@/types';
+import type { MarketPricePreference, PricingMode, Product } from '@/types';
 import { formatPrice } from '@/utils/productApi';
+import { getMarketPriceOptionId, getMarketPriceOptions, optionDisplayLabel } from '@/utils/marketPrice';
 
 interface ListingPricingFieldsProps {
   marketPrice: number | null;
@@ -12,6 +13,10 @@ interface ListingPricingFieldsProps {
   onPricingModeChange: (mode: PricingMode) => void;
   onPercentBelowChange: (value: number) => void;
   onManualPriceChange: (value: number) => void;
+  product?: Product | null;
+  selectedMarketPriceSource?: string;
+  onMarketPriceSourceChange?: (source: string) => void;
+  onMarketPricePreferenceChange?: (preference: MarketPricePreference) => void;
   readOnly?: boolean;
   variant?: 'detail' | 'inline';
 }
@@ -25,9 +30,20 @@ export function ListingPricingFields({
   onPricingModeChange,
   onPercentBelowChange,
   onManualPriceChange,
+  product,
+  selectedMarketPriceSource,
+  onMarketPriceSourceChange,
+  onMarketPricePreferenceChange,
   readOnly = false,
   variant = 'detail',
 }: ListingPricingFieldsProps) {
+  const marketOptions = getMarketPriceOptions(product).filter(option => Number.isFinite(option.price) && option.price > 0);
+  const selectedMarketOption = (selectedMarketPriceSource ? marketOptions.find(
+    option => getMarketPriceOptionId(option) === selectedMarketPriceSource,
+  ) : undefined) ?? marketOptions.find(option => option.price === marketPrice);
+  const selectValue = pricingMode === 'market' && marketOptions.length
+    ? `market:${getMarketPriceOptionId(selectedMarketOption ?? marketOptions[0]!)}`
+    : pricingMode;
   if (readOnly) {
     return (
       <div className="detail-price-summary detail-price-summary--readonly">
@@ -48,10 +64,22 @@ export function ListingPricingFields({
       <div className="pricing-controls">
         <select
           className="inline-select"
-          value={pricingMode}
-          onChange={e => onPricingModeChange(e.target.value as PricingMode)}
+          value={selectValue}
+          onChange={e => {
+            const value = e.target.value;
+            if (value.startsWith('market:')) {
+              onMarketPriceSourceChange?.(value.slice('market:'.length));
+              onMarketPricePreferenceChange?.('show_all');
+              onPricingModeChange('market');
+            } else onPricingModeChange(value as PricingMode);
+          }}
         >
-          <option value="market">Market</option>
+          {marketOptions.length ? marketOptions.map(option => {
+            const id = getMarketPriceOptionId(option);
+            return <option key={id} value={`market:${id}`}>
+              {optionDisplayLabel(option)} · {formatPrice(option.price)}
+            </option>;
+          }) : <option value="market">Market{marketPrice != null ? ` · ${formatPrice(marketPrice)}` : ''}</option>}
           <option value="percent_below">% below</option>
           <option value="manual">Manual</option>
         </select>
@@ -94,12 +122,22 @@ export function ListingPricingFields({
         <span>Pricing</span>
         <select
           className="detail-input"
-          value={pricingMode}
-          onChange={e => onPricingModeChange(e.target.value as PricingMode)}
+          value={selectValue}
+          onChange={e => {
+            const value = e.target.value;
+            if (value.startsWith('market:')) {
+              onMarketPriceSourceChange?.(value.slice('market:'.length));
+              onMarketPricePreferenceChange?.('show_all');
+              onPricingModeChange('market');
+            } else onPricingModeChange(value as PricingMode);
+          }}
         >
-          <option value="market">
-            Market price{marketPrice != null ? ` (${formatPrice(marketPrice)})` : ''}
-          </option>
+          {marketOptions.length ? marketOptions.map(option => {
+            const id = getMarketPriceOptionId(option);
+            return <option key={id} value={`market:${id}`}>
+              {optionDisplayLabel(option)} · {formatPrice(option.price)}
+            </option>;
+          }) : <option value="market">Market price{marketPrice != null ? ` (${formatPrice(marketPrice)})` : ''}</option>}
           <option value="percent_below">% below market</option>
           <option value="manual">Manual price</option>
         </select>
